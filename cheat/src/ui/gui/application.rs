@@ -47,6 +47,12 @@ impl AppState {
                 self.app_config.overlay_enabled = self.overlay_enabled;
                 write_app_config(&self.app_config);
             }
+            if let Some(error) = &self.overlay_error {
+                ui.colored_label(crate::ui::color::Colors::RED, error);
+                if ui.button("Retry overlay").clicked() {
+                    self.overlay_error = None;
+                }
+            }
         });
     }
 }

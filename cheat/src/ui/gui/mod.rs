@@ -1,7 +1,6 @@
 use std::time::Duration;
 
 use egui::{Align, Ui};
-use shared::Data;
 
 use crate::{
     config::{aim::WeaponConfig, write_config},
@@ -330,10 +329,17 @@ impl AppState {
 }
 
 impl App {
-    pub(crate) fn update_overlay_window(overlay: &WindowContext, data: &Data) {
+    pub(crate) fn update_overlay_window(
+        overlay: &WindowContext,
+        window_position: glam::Vec2,
+        window_size: glam::Vec2,
+    ) {
+        // The GNOME extension follows the game's compositor geometry on Wayland.
+        if overlay.is_wayland() {
+            return;
+        }
         use winit::dpi::PhysicalPosition;
-        let position =
-            PhysicalPosition::new(data.window_position.x as i32, data.window_position.y as i32);
+        let position = PhysicalPosition::new(window_position.x as i32, window_position.y as i32);
         if !match overlay.window().outer_position() {
             Ok(pos) => pos == position,
             Err(_) => false,
@@ -342,8 +348,8 @@ impl App {
         }
 
         let size = winit::dpi::PhysicalSize::new(
-            data.window_size.x.max(1.0) as u32,
-            data.window_size.y.max(1.0) as u32,
+            window_size.x.max(1.0) as u32,
+            window_size.y.max(1.0) as u32,
         );
         if overlay.window().inner_size() != size {
             let _ = overlay.window().request_inner_size(size);

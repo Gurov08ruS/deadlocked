@@ -3,18 +3,20 @@ use std::{num::NonZeroU32, sync::Arc};
 use egui::{Color32, Stroke, Style};
 use egui_glow::glow::{self, HasContext as _};
 use glutin::prelude::PossiblyCurrentGlContext;
+use winit::platform::wayland::{ActiveEventLoopExtWayland, WindowAttributesExtWayland};
 use winit::platform::x11::{WindowAttributesExtX11, WindowType};
 
 use crate::{font::Font, ui::color::Colors};
 
 pub struct WindowContext {
-    window: winit::window::Window,
     gl_context: glutin::context::PossiblyCurrentContext,
-    _gl_display: glutin::display::Display,
     gl_surface: glutin::surface::Surface<glutin::surface::WindowSurface>,
+    _gl_display: glutin::display::Display,
     glow: Arc<glow::Context>,
     egui_glow: egui_glow::EguiGlow,
     clear_color: Color32,
+    // Native handles must outlive the EGL context and surface.
+    window: winit::window::Window,
 }
 
 impl WindowContext {
@@ -29,17 +31,29 @@ impl WindowContext {
         use glutin::prelude::GlSurface as _;
         use winit::raw_window_handle::HasWindowHandle as _;
 
+        let wayland = event_loop.is_wayland();
         let winit_window_builder = if overlay {
-            winit::window::WindowAttributes::default()
+            let attributes = winit::window::WindowAttributes::default()
                 .with_decorations(false)
                 .with_inner_size(winit::dpi::PhysicalSize::new(1, 1))
                 .with_position(winit::dpi::PhysicalPosition::new(0, 0))
-                .with_resizable(false)
+                .with_resizable(true)
                 .with_transparent(true)
-                .with_window_level(winit::window::WindowLevel::AlwaysOnTop)
-                .with_override_redirect(true)
-                .with_x11_window_type(vec![WindowType::Tooltip])
-                .with_title("deadlocked_overlay")
+                .with_active(false)
+                .with_title("deadlocked_overlay");
+            if wayland {
+                WindowAttributesExtWayland::with_name(
+                    attributes,
+                    "org.deadlocked.Overlay",
+                    "deadlocked_overlay",
+                )
+            } else {
+                attributes
+                    .with_resizable(false)
+                    .with_window_level(winit::window::WindowLevel::AlwaysOnTop)
+                    .with_override_redirect(true)
+                    .with_x11_window_type(vec![WindowType::Tooltip])
+            }
         } else {
             winit::window::WindowAttributes::default()
                 .with_inner_size(winit::dpi::LogicalSize::new(750, 450))
@@ -119,13 +133,17 @@ impl WindowContext {
         };
         let gl_context = not_current_gl_context.make_current(&gl_surface).unwrap();
 
-        gl_surface
-            .set_swap_interval(&gl_context, glutin::surface::SwapInterval::DontWait)
-            .unwrap();
+        if let Err(error) =
+            gl_surface.set_swap_interval(&gl_context, glutin::surface::SwapInterval::DontWait)
+        {
+            utils::warn!("could not disable EGL swap interval: {error}");
+        }
 
         if overlay {
             window.set_cursor_hittest(false).unwrap();
-            window.set_outer_position(winit::dpi::PhysicalPosition::new(0, 0));
+            if !wayland {
+                window.set_outer_position(winit::dpi::PhysicalPosition::new(0, 0));
+            }
         }
 
         let glow = unsafe {
@@ -162,6 +180,14 @@ impl WindowContext {
         &self.window
     }
 
+    pub fn is_wayland(&self) -> bool {
+        use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        matches!(
+            self.window.window_handle().map(|handle| handle.as_raw()),
+            Ok(RawWindowHandle::Wayland(_))
+        )
+    }
+
     pub fn resize(&self, physical_size: winit::dpi::PhysicalSize<u32>) {
         use glutin::surface::GlSurface as _;
         let width = NonZeroU32::new(physical_size.width).unwrap_or(NonZeroU32::MIN);
@@ -171,6 +197,7 @@ impl WindowContext {
 
     pub fn swap_buffers(&self) -> glutin::error::Result<()> {
         use glutin::surface::GlSurface as _;
+        self.window.pre_present_notify();
         self.gl_surface.swap_buffers(&self.gl_context)
     }
 
@@ -223,11 +250,12 @@ impl Drop for WindowContext {
     fn drop(&mut self) {
         if self.make_current().is_ok() {
             self.egui_glow.destroy();
+            let _ = self.gl_context.make_not_current_in_place();
         }
     }
 }
 
-fn prep_ctx(ctx: &egui::Context, accent_color: egui::Color32) {
+pub(super) fn prep_ctx(ctx: &egui::Context, accent_color: egui::Color32) {
     Font::install(ctx);
 
     ctx.style_mut_of(egui::Theme::Dark, |style| {
@@ -275,4 +303,109 @@ fn gui_style(style: &mut Style, accent_color: egui::Color32) {
     style.visuals.widgets.open.bg_stroke = bg_stroke;
     style.visuals.widgets.open.fg_stroke = fg_stroke;
     style.visuals.widgets.open.weak_bg_fill = Colors::HIGHLIGHT;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+    use winit::{
+        application::ApplicationHandler,
+        event::WindowEvent,
+        event_loop::{ActiveEventLoop, ControlFlow},
+    };
+
+    struct Smoke {
+        window: Option<WindowContext>,
+        overlay: Option<super::super::overlay_context::OverlayContext>,
+        frames: usize,
+        deadline: Instant,
+    }
+
+    impl ApplicationHandler for Smoke {
+        fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+            let window = WindowContext::new(event_loop, false, Color32::BLUE);
+            assert!(window.is_wayland());
+            window.window().request_redraw();
+            self.window = Some(window);
+            self.overlay = Some(
+                super::super::overlay_context::OverlayContext::new(event_loop, Color32::BLUE)
+                    .unwrap(),
+            );
+        }
+
+        fn window_event(
+            &mut self,
+            event_loop: &ActiveEventLoop,
+            window_id: winit::window::WindowId,
+            event: WindowEvent,
+        ) {
+            let window = self.window.as_mut().unwrap();
+            if window.window().id() != window_id {
+                if let Some(overlay) = self
+                    .overlay
+                    .as_mut()
+                    .and_then(|overlay| overlay.window_mut())
+                {
+                    if let WindowEvent::Resized(size) = event {
+                        overlay.resize(size);
+                    }
+                    let _ = overlay.process_event(&event);
+                }
+                return;
+            }
+            let _ = window.process_event(&event);
+            match event {
+                WindowEvent::Resized(size) => window.resize(size),
+                WindowEvent::RedrawRequested => {
+                    window.make_current().unwrap();
+                    window.run(|ui| {
+                        ui.label("Wayland presentation test");
+                    });
+                    window.clear();
+                    window.paint();
+                    assert_eq!(unsafe { window.glow.get_error() }, glow::NO_ERROR);
+                    window.swap_buffers().unwrap();
+                    self.overlay
+                        .as_mut()
+                        .unwrap()
+                        .render(glam::Vec2::ZERO, glam::vec2(640.0, 360.0), true, |ui| {
+                            ui.painter()
+                                .circle_filled(egui::pos2(80.0, 80.0), 40.0, Color32::BLUE);
+                        })
+                        .unwrap();
+                    self.frames += 1;
+                    if self.frames == 5 {
+                        event_loop.exit();
+                    }
+                    window.window().request_redraw();
+                }
+                _ => {}
+            }
+        }
+
+        fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+            if Instant::now() >= self.deadline {
+                event_loop.exit();
+            }
+            event_loop.set_control_flow(ControlFlow::WaitUntil(self.deadline));
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a running Wayland compositor and EGL"]
+    fn native_window_presents_and_receives_frame_callbacks() {
+        use winit::platform::wayland::EventLoopBuilderExtWayland;
+        let mut builder = winit::event_loop::EventLoop::builder();
+        builder.with_wayland().with_any_thread(true);
+        let event_loop = builder.build().unwrap();
+        let mut app = Smoke {
+            window: None,
+            overlay: None,
+            frames: 0,
+            deadline: Instant::now() + Duration::from_secs(5),
+        };
+        event_loop.run_app(&mut app).unwrap();
+        assert_eq!(app.frames, 5);
+    }
 }

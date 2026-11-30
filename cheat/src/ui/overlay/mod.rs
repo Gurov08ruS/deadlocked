@@ -14,7 +14,7 @@ use crate::{
     ui::{app::AppState, grenades::Grenade},
 };
 
-mod bvh;
+pub(super) mod bvh;
 mod entity;
 mod hud;
 pub mod model;
@@ -33,16 +33,10 @@ impl AppState {
     }
 
     pub fn overlay(&mut self, ui: &mut Ui, glow: &Arc<glow::Context>) {
-        ui.ctx().set_pixels_per_point(1.0);
         let painter = ui.layer_painter(egui::LayerId::background());
 
         self.update_trails();
         self.update_player_sounds();
-        let (in_game, hit_sequence, kill_sequence) = {
-            let data = self.data.lock();
-            (data.in_game, data.hit_sequence, data.kill_sequence)
-        };
-        self.update_hitmarker(in_game, hit_sequence, kill_sequence);
         let data_arc = self.data.clone();
         let data_guard = data_arc.lock();
         let data = &*data_guard;

@@ -30,6 +30,7 @@ use crate::{
         grenades::{Grenade, GrenadeList, read_grenades},
         gui::{Tab, aimbot::AimbotTab},
         overlay::model::ModelRenderer,
+        overlay_context::OverlayContext,
         trail::Trail,
         window_context::WindowContext,
     },
@@ -79,6 +80,7 @@ pub struct AppState {
     pub update_popup: bool,
     pub omarchy_popup: bool,
     pub overlay_enabled: bool,
+    pub overlay_error: Option<String>,
     pub overlay_egui: Option<egui::Context>,
     pub model_renderer: Option<Arc<ModelRenderer>>,
     pub bvh: Option<Bvh>,
@@ -91,7 +93,7 @@ pub struct AppState {
 
 pub struct App {
     pub gui: Option<WindowContext>,
-    pub overlay: Option<WindowContext>,
+    pub overlay: Option<OverlayContext>,
     next_frame_time: Instant,
     pub state: AppState,
 }
@@ -175,6 +177,7 @@ impl AppState {
             update_popup,
             omarchy_popup: is_omarchy(),
             overlay_enabled,
+            overlay_error: None,
             overlay_egui: None,
             model_renderer: None,
             bvh: None,
@@ -344,7 +347,15 @@ impl App {
             return;
         }
 
-        let overlay = WindowContext::new(event_loop, true, self.state.config.accent_color);
+        let overlay = match OverlayContext::new(event_loop, self.state.config.accent_color) {
+            Ok(overlay) => overlay,
+            Err(error) => {
+                utils::error!("could not create overlay: {error}");
+                self.state.overlay_error = Some(error);
+                return;
+            }
+        };
+        self.state.overlay_error = None;
 
         self.state.config.font.set(overlay.egui());
         self.state.overlay_egui = Some(overlay.egui().clone());
@@ -366,8 +377,7 @@ impl App {
             {
                 renderer.destroy();
             } else {
-                self.state.model_renderer = Some(renderer);
-                return;
+                utils::warn!("overlay context was lost; releasing resources with the context");
             }
         }
 
@@ -377,20 +387,25 @@ impl App {
     }
 
     fn sync_overlay(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) {
-        if self.state.overlay_enabled {
+        if self.state.overlay_enabled && self.state.overlay_error.is_none() {
             self.create_overlay(event_loop);
-        } else {
+        } else if !self.state.overlay_enabled {
             self.destroy_overlay();
+            self.state.overlay_error = None;
         }
     }
 
     fn frame_duration(&self) -> Duration {
-        Duration::from_secs_f32(1.0 / self.state.config.fps as f32)
+        Duration::from_secs_f64(1.0 / f64::from(self.state.config.fps.clamp(1, 1000)))
     }
 
     fn render_gui(&mut self) {
         let state = &mut self.state;
         let gui = self.gui.as_mut().unwrap();
+
+        if gui.window().inner_size().width == 0 || gui.window().inner_size().height == 0 {
+            return;
+        }
 
         gui.make_current().unwrap();
         gui.run(|ui| state.gui(ui));
@@ -409,17 +424,17 @@ impl App {
             return;
         };
 
-        overlay.window().set_cursor_hittest(false).unwrap();
-        {
-            let data = state.data.lock();
-            Self::update_overlay_window(overlay, &data);
-        }
-        overlay.make_current().unwrap();
         let glow = overlay.glow();
-        overlay.run(|ui| state.overlay(ui, &glow));
-        overlay.clear();
-        overlay.paint();
-        overlay.swap_buffers().unwrap();
+        let (position, size, focused) = {
+            let data = state.data.lock();
+            (data.window_position, data.window_size, data.window_focused)
+        };
+        if let Err(error) = overlay.render(position, size, focused, |ui| state.overlay(ui, &glow)) {
+            utils::error!("overlay stopped: {error}");
+            state.overlay_error = Some(error);
+            self.destroy_overlay();
+            self.gui.as_ref().unwrap().window().request_redraw();
+        }
     }
 
     fn receive_events(&mut self) {
@@ -437,6 +452,12 @@ impl App {
         while let Ok(message) = self.state.channel_radar.try_receive() {
             self.state.radar_status = message;
         }
+        let (in_game, hit_sequence, kill_sequence) = {
+            let data = self.state.data.lock();
+            (data.in_game, data.hit_sequence, data.kill_sequence)
+        };
+        self.state
+            .update_hitmarker(in_game, hit_sequence, kill_sequence);
     }
 }
 
@@ -451,7 +472,11 @@ impl ApplicationHandler for App {
             }
 
             self.receive_events();
-            self.render_overlay();
+            if let Some(window) = self.overlay.as_ref().and_then(|overlay| overlay.window()) {
+                window.window().request_redraw();
+            } else {
+                self.render_overlay();
+            }
 
             event_loop.set_control_flow(winit::event_loop::ControlFlow::WaitUntil(
                 self.next_frame_time,
@@ -478,7 +503,11 @@ impl ApplicationHandler for App {
         self.receive_events();
 
         let gui_window_id = self.gui.as_ref().map(|gui| gui.window().id());
-        let overlay_window_id = self.overlay.as_ref().map(|overlay| overlay.window().id());
+        let overlay_window_id = self
+            .overlay
+            .as_ref()
+            .and_then(|overlay| overlay.window())
+            .map(|overlay| overlay.window().id());
         let is_gui = gui_window_id == Some(window_id);
         let is_overlay = overlay_window_id == Some(window_id);
 
@@ -487,7 +516,12 @@ impl ApplicationHandler for App {
         }
 
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::CloseRequested if is_gui => event_loop.exit(),
+            WindowEvent::CloseRequested => {
+                self.destroy_overlay();
+                self.state.overlay_error = Some("The compositor closed the overlay window".into());
+                self.gui.as_ref().unwrap().window().request_redraw();
+            }
             WindowEvent::Resized(new_size) => {
                 if is_gui {
                     let Some(gui) = self.gui.as_mut() else { return };
@@ -497,7 +531,11 @@ impl ApplicationHandler for App {
                         gui.window().request_redraw();
                     }
                 } else if is_overlay {
-                    let Some(overlay) = self.overlay.as_mut() else {
+                    let Some(overlay) = self
+                        .overlay
+                        .as_mut()
+                        .and_then(|overlay| overlay.window_mut())
+                    else {
                         return;
                     };
                     overlay.resize(new_size);
@@ -507,10 +545,17 @@ impl ApplicationHandler for App {
                     }
                 }
             }
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } if is_gui => {
+                self.state.display_scale = scale_factor as f32;
+                let gui = self.gui.as_mut().unwrap();
+                let _ = gui.process_event(&event);
+                gui.window().request_redraw();
+            }
             WindowEvent::RedrawRequested if is_gui => {
                 self.render_gui();
                 self.sync_overlay(event_loop);
             }
+            WindowEvent::RedrawRequested if is_overlay => self.render_overlay(),
             _ if is_gui => {
                 let Some(gui) = self.gui.as_mut() else { return };
                 if let WindowEvent::KeyboardInput {
@@ -537,6 +582,18 @@ impl ApplicationHandler for App {
                 let response = gui.process_event(&event);
                 if response.repaint {
                     gui.window().request_redraw();
+                }
+            }
+            _ if is_overlay => {
+                if let Some(window) = self
+                    .overlay
+                    .as_mut()
+                    .and_then(|overlay| overlay.window_mut())
+                {
+                    let response = window.process_event(&event);
+                    if response.repaint {
+                        window.window().request_redraw();
+                    }
                 }
             }
             _ => {}

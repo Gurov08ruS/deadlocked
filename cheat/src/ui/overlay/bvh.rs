@@ -38,6 +38,7 @@ pub struct BvhRenderer {
     line_vertex_count: i32,
     origin: Vec3,
     range: f32,
+    context_valid: bool,
 }
 
 struct BvhProgram {
@@ -51,11 +52,12 @@ struct BvhUniforms {
     depth_threshold: glow::UniformLocation,
 }
 
-static BVH_PROGRAM: OnceLock<Arc<BvhProgram>> = OnceLock::new();
+static BVH_PROGRAM: OnceLock<Mutex<Option<Arc<BvhProgram>>>> = OnceLock::new();
 pub static BVH_RENDERER: OnceLock<Mutex<Option<BvhRenderer>>> = OnceLock::new();
 
 fn get_or_build_program(glow: &glow::Context) -> Result<Arc<BvhProgram>, String> {
-    if let Some(program) = BVH_PROGRAM.get() {
+    let mut cached = BVH_PROGRAM.get_or_init(|| Mutex::new(None)).lock();
+    if let Some(program) = cached.as_ref() {
         return Ok(program.clone());
     }
 
@@ -66,7 +68,24 @@ fn get_or_build_program(glow: &glow::Context) -> Result<Arc<BvhProgram>, String>
         depth_threshold: opengl::uniform_location(glow, program, "u_depth_threshold")?,
     };
     let program = Arc::new(BvhProgram { program, uniforms });
-    Ok(BVH_PROGRAM.get_or_init(|| program).clone())
+    *cached = Some(program.clone());
+    Ok(program)
+}
+
+pub fn clear_gpu_cache(glow: &glow::Context, context_valid: bool) {
+    if let Some(cache) = BVH_RENDERER.get()
+        && let Some(mut renderer) = cache.lock().take()
+    {
+        renderer.context_valid = context_valid;
+    }
+    if let Some(cache) = BVH_PROGRAM.get()
+        && let Some(program) = cache.lock().take()
+        && context_valid
+    {
+        unsafe {
+            glow.delete_program(program.program);
+        }
+    }
 }
 
 impl BvhRenderer {
@@ -105,6 +124,7 @@ impl BvhRenderer {
             line_vertex_count,
             origin,
             range,
+            context_valid: true,
         })
     }
 
@@ -200,6 +220,9 @@ impl BvhRenderer {
 
 impl Drop for BvhRenderer {
     fn drop(&mut self) {
+        if !self.context_valid {
+            return;
+        }
         unsafe {
             self.glow.delete_buffer(self.vbo);
             self.glow.delete_vertex_array(self.vao);

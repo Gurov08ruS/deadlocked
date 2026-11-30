@@ -149,6 +149,7 @@ impl CS2 {
         data.bvh_available = false;
 
         let sdl_window: usize = self.process.read(self.offsets.direct.sdl_window);
+        data.window_focused = sdl_window != 0;
         if sdl_window == 0 {
             data.window_position = Vec2::ZERO;
             data.window_size = Vec2::ONE;

@@ -5,7 +5,10 @@ use utils::{
     Channel, Mutex,
     log::{Level, LoggerOptions},
 };
-use winit::platform::x11::EventLoopBuilderExtX11;
+use winit::platform::{
+    wayland::{EventLoopBuilderExtWayland, EventLoopExtWayland},
+    x11::EventLoopBuilderExtX11,
+};
 
 use crate::{config::BASE_PATH, os::mouse::check_uinput, parser::clear_cache, ui::app::App};
 
@@ -27,6 +30,13 @@ mod update;
 compile_error!("only linux is supported.");
 
 fn main() {
+    if std::env::args().any(|arg| arg == "--install-gnome-extension") {
+        if let Err(error) = ui::gnome_overlay::install() {
+            eprintln!("Could not install the GNOME overlay extension: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let debug = std::env::args().any(|arg| arg == "--debug");
     utils::log::init_ext(
         LoggerOptions::default()
@@ -59,13 +69,27 @@ fn main() {
         radar::Radar::new(channel_radar, data_radar).run();
     });
 
-    let event_loop = match winit::event_loop::EventLoop::builder().with_x11().build() {
+    let mut event_loop_builder = winit::event_loop::EventLoop::builder();
+    if std::env::args().any(|arg| arg == "--wayland") {
+        event_loop_builder.with_wayland();
+    } else if std::env::args().any(|arg| arg == "--x11") {
+        event_loop_builder.with_x11();
+    }
+    let event_loop = match event_loop_builder.build() {
         Ok(event_loop) => event_loop,
         Err(err) => {
             utils::error!("failed to create event loop: {err}");
             return;
         }
     };
+    utils::info!(
+        "window backend: {}",
+        if event_loop.is_wayland() {
+            "Wayland"
+        } else {
+            "X11"
+        }
+    );
     event_loop.set_control_flow(winit::event_loop::ControlFlow::Poll);
     let mut app = App::new(channel_gui_game, channel_gui_radar, data);
     event_loop.run_app(&mut app).unwrap();

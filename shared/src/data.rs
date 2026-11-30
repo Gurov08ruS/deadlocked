@@ -43,6 +43,8 @@ pub struct Data {
     #[serde(skip)]
     pub window_size: Vec2,
     #[serde(skip)]
+    pub window_focused: bool,
+    #[serde(skip)]
     pub aimbot_active: bool,
     #[serde(skip)]
     pub triggerbot_active: bool,

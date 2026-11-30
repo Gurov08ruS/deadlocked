@@ -1,8 +1,11 @@
 pub mod app;
 pub mod color;
 mod drag_range;
+pub mod gnome_overlay;
 pub mod grenades;
 mod gui;
 mod overlay;
+mod overlay_context;
 mod trail;
+mod wayland_overlay;
 mod window_context;

@@ -47,6 +47,11 @@ You only need to do this once, even when updating to newer versions.
 The binary will refuse to start if setup hasn't been completed.
 Also make sure the `uinput` kernel module is loaded.
 
+Wayland sessions use a native settings window and a layer-shell overlay. On GNOME 50,
+run `./deadlocked --install-gnome-extension` once and log out and back in to load the
+bundled overlay extension. See [Wayland compatibility](compatibility.md#wayland) for
+monitor selection and supported compositor configurations.
+
 <br>
 
 ## Build from Source
@@ -56,6 +61,13 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 git clone https://github.com/avitran0/deadlocked
 cd deadlocked
 cargo run --release --bin deadlocked
+```
+
+For a release build with lower memory use:
+
+```bash
+CARGO_BUILD_JOBS=1 CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 cargo build --release --bin deadlocked
+./target/release/deadlocked --wayland
 ```
 
 <br>
@@ -147,6 +159,9 @@ Configs are saved in `$XDG_CONFIG_HOME` with fallback to `$HOME/.config`. Otherw
 <details>
 <summary>Which desktop environments and window managers are supported?</summary>
 
+For native Wayland, see [Wayland compatibility](compatibility.md#wayland).
+The following compatibility notes describe the X11 backend.
+
 **Best support:**
 
 - GNOME (Mutter)
@@ -171,8 +186,8 @@ Configs are saved in `$XDG_CONFIG_HOME` with fallback to `$HOME/.config`. Otherw
 <details>
 <summary>I'm using Hyprland and something doesn't work</summary>
 
-Hyprland has poor X11 support for the techniques this cheat uses, not much I can do about that.
-Try another WM if possible.
+Use the native Wayland backend with a fullscreen game. See
+[Wayland compatibility](compatibility.md#wayland) for output selection and the X11 compatibility rules.
 
 </details>
 

@@ -21,14 +21,17 @@ egui-winit = { version = "0.37", default-features = false, features = [
     "clipboard",
     "links",
     "x11",
+    "wayland",
 ] }
 gltf = { version = "1.4", features = ["extras"] }
 glutin = { version = "0.32", default-features = false, features = [
     "x11",
+    "wayland",
     "egl",
 ] }
 glutin-winit = { version = "0.5", default-features = false, features = [
     "x11",
+    "wayland",
     "egl",
 ] }
 nix = { version = "0.32", features = ["ioctl"] }
@@ -39,7 +42,15 @@ semver = "1.0"
 toml = "1.0"
 ureq = { version = "3", features = ["json"] }
 urlencoding = "2.1"
-winit = { version = "0.30", default-features = false, features = ["x11"] }
+wayland-client = { version = "0.31", features = ["system", "dlopen"] }
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+winit = { version = "0.30", default-features = false, features = [
+    "x11",
+    "wayland",
+    "wayland-dlopen",
+    "wayland-csd-adwaita",
+] }
 
 [features]
 default = []
