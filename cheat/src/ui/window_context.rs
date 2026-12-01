@@ -315,6 +315,90 @@ mod tests {
         event_loop::{ActiveEventLoop, ControlFlow},
     };
 
+    struct AlphaFixture {
+        window: Option<WindowContext>,
+        deadline: Instant,
+        alpha_checked: bool,
+    }
+
+    impl ApplicationHandler for AlphaFixture {
+        fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+            let window = WindowContext::new(event_loop, true, Color32::BLUE);
+            assert!(window.is_wayland());
+            window.window().request_redraw();
+            self.window = Some(window);
+        }
+
+        fn window_event(
+            &mut self,
+            event_loop: &ActiveEventLoop,
+            _: winit::window::WindowId,
+            event: WindowEvent,
+        ) {
+            let window = self.window.as_mut().unwrap();
+            let _ = window.process_event(&event);
+            match event {
+                WindowEvent::Resized(size) => window.resize(size),
+                WindowEvent::RedrawRequested => {
+                    window.make_current().unwrap();
+                    window.run(|ui| {
+                        ui.painter()
+                            .circle_filled(egui::pos2(80.0, 80.0), 30.0, Color32::BLUE);
+                    });
+                    window.clear();
+                    window.paint();
+                    let size = window.window().inner_size();
+                    if !self.alpha_checked && size.width >= 640 && size.height >= 400 {
+                        let mut pixel = [0; 4];
+                        unsafe {
+                            window.glow.read_pixels(
+                                600,
+                                300,
+                                1,
+                                1,
+                                glow::RGBA,
+                                glow::UNSIGNED_BYTE,
+                                glow::PixelPackData::Slice(Some(&mut pixel)),
+                            );
+                        }
+                        assert_eq!(pixel[3], 0, "overlay framebuffer background is opaque");
+                        self.alpha_checked = true;
+                    }
+                    window.swap_buffers().unwrap();
+                    window.window().request_redraw();
+                }
+                WindowEvent::CloseRequested => event_loop.exit(),
+                _ => {}
+            }
+        }
+
+        fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+            if Instant::now() >= self.deadline {
+                event_loop.exit();
+            }
+            event_loop.set_control_flow(ControlFlow::WaitUntil(self.deadline));
+        }
+    }
+
+    #[test]
+    #[ignore = "fixture for tools/test_gnome_overlay.py in an isolated GNOME session"]
+    fn gnome_overlay_alpha_fixture() {
+        use winit::platform::wayland::EventLoopBuilderExtWayland;
+        assert!(
+            super::super::gnome_overlay::available(),
+            "fixed GNOME extension did not respond"
+        );
+        let mut builder = winit::event_loop::EventLoop::builder();
+        builder.with_wayland().with_any_thread(true);
+        let event_loop = builder.build().unwrap();
+        let mut app = AlphaFixture {
+            window: None,
+            deadline: Instant::now() + Duration::from_secs(20),
+            alpha_checked: false,
+        };
+        event_loop.run_app(&mut app).unwrap();
+    }
+
     struct Smoke {
         window: Option<WindowContext>,
         overlay: Option<super::super::overlay_context::OverlayContext>,

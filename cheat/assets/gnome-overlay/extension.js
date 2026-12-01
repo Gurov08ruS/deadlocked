@@ -18,6 +18,7 @@ export default class DeadlockedOverlay extends Extension {
         this._lastFocus = global.display.focus_window;
         this._connect(global.display, 'window-created', (_display, window) => this._watch(window));
         this._connect(global.display, 'restacked', () => this._queueSync());
+        this._connect(global.window_manager, 'map', () => this._queueSync());
         this._connect(global.display, 'notify::focus-window', () => {
             const focus = global.display.focus_window;
             if (focus && focus.get_wm_class() !== OVERLAY_ID)
@@ -36,7 +37,7 @@ export default class DeadlockedOverlay extends Extension {
     }
 
     GetVersion() {
-        return 1;
+        return 2;
     }
 
     _connect(object, signal, callback) {
@@ -97,11 +98,12 @@ export default class DeadlockedOverlay extends Extension {
             const actor = window.get_compositor_private();
             if (!actor)
                 continue;
+            if (!entry.overlay && !actor.mapped)
+                continue;
             if (!entry.overlay) {
                 entry.overlay = true;
                 entry.originalType = window.get_window_type();
                 entry.originalAbove = window.is_above();
-                entry.originalFullscreen = window.is_fullscreen();
                 window.set_type(Meta.WindowType.DOCK);
                 window.hide_from_window_list();
                 window.make_above();
@@ -109,14 +111,12 @@ export default class DeadlockedOverlay extends Extension {
             actor.visible = Boolean(visible);
             if (!visible)
                 continue;
-            if (game.is_fullscreen() && window.get_monitor() !== game.get_monitor())
+            if (window.get_monitor() !== game.get_monitor())
                 window.move_to_monitor(game.get_monitor());
-            if (window.is_fullscreen() !== game.is_fullscreen()) {
-                if (game.is_fullscreen())
-                    window.make_fullscreen();
-                else
-                    window.unmake_fullscreen();
-            }
+            // Mutter inserts an opaque black backdrop behind fullscreen Wayland
+            // surfaces. Keep the overlay as a regular alpha window at game bounds.
+            if (window.is_fullscreen())
+                window.unmake_fullscreen();
             const rect = game.get_client_content_rect();
             const current = window.get_frame_rect();
             if (current.x !== rect.x || current.y !== rect.y
@@ -148,8 +148,6 @@ export default class DeadlockedOverlay extends Extension {
             for (const id of entry.signals)
                 window.disconnect(id);
             if (entry.overlay) {
-                if (!entry.originalFullscreen)
-                    window.unmake_fullscreen();
                 window.set_type(entry.originalType);
                 window.show_in_window_list();
                 if (!entry.originalAbove)

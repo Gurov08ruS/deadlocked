@@ -96,7 +96,7 @@ impl WaylandOverlay {
             registry_queue_init::<LayerState>(&connection).map_err(|e| e.to_string())?;
         let qh = queue.handle();
         let shell: zwlr_layer_shell_v1::ZwlrLayerShellV1 = globals.bind(&qh, 1..=4, ())
-            .map_err(|_| "The compositor does not provide layer-shell. On GNOME, install the bundled Deadlocked Overlay extension.".to_owned())?;
+            .map_err(|_| "The compositor does not provide layer-shell. On GNOME 50, run deadlocked --install-gnome-extension, then sign out and back in to load the updated extension.".to_owned())?;
         let compositor: wl_compositor::WlCompositor =
             globals.bind(&qh, 4..=6, ()).map_err(|e| e.to_string())?;
         let mut state = LayerState {

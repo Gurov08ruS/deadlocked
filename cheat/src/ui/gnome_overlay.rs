@@ -28,7 +28,7 @@ pub fn available() -> bool {
             output.status.success()
                 && matches!(
                     String::from_utf8_lossy(&output.stdout).trim(),
-                    "(uint32 1,)" | "(1,)"
+                    "(uint32 2,)" | "(2,)"
                 )
         })
 }

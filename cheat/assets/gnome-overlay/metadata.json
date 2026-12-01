@@ -3,5 +3,5 @@
   "name": "Deadlocked Overlay",
   "description": "Places the native Deadlocked Wayland overlay over the Counter-Strike 2 window.",
   "shell-version": ["50"],
-  "version": 1
+  "version": 2
 }
