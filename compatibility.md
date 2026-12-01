@@ -55,6 +55,15 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 The settings window uses native Wayland automatically when a Wayland display is available.
 The overlay uses EGL/OpenGL and keeps the existing GPU rendering for player models and HUD elements.
 
+To run the native Linux build of CS2 with SDL's Wayland backend, open **CS2 → Properties → General**
+in Steam and set **Launch Options** to the following value.
+
+```text
+SDL_VIDEO_DRIVER=wayland %command%
+```
+
+With Deadlocked running in Wayland mode, both the game window and the overlay can run without XWayland.
+
 On compositors exposing `zwlr_layer_shell_v1`, including KDE Plasma, Sway, Hyprland and niri,
 the overlay covers one output and passes mouse and keyboard input to the game.
 Use fullscreen or borderless fullscreen CS2 on that output. Windowed-game tracking requires
