@@ -6,19 +6,21 @@ use crate::cs2::{CS2, entity::base_entity::BaseEntity};
 #[derive(Clone, PartialEq)]
 pub struct Inferno {
     entity: BaseEntity,
+    handle: u32,
 }
 
 impl Inferno {
-    pub fn new(entity: usize) -> Self {
+    pub fn new(entity: usize, handle: u32) -> Self {
         Self {
             entity: BaseEntity::new(entity),
+            handle,
         }
     }
 
     pub fn info(&self, cs2: &CS2) -> InfernoInfo {
         // todo: m_nInfernoType?
         InfernoInfo {
-            entity: *self.entity,
+            entity: self.handle as usize,
             position: self.entity.position(cs2),
             hull: self.hull(cs2),
         }

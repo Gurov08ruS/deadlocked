@@ -12,7 +12,7 @@ use crate::{
 
 impl AppState {
     pub fn grenade_settings(&mut self, ui: &mut Ui) {
-        scroll(ui, "hud", |ui| {
+        scroll(ui, "grenade", |ui| {
             let mut changed = false;
 
             collapsing_open(ui, "Lineup Alignment", |ui| {
@@ -89,6 +89,15 @@ impl AppState {
                 }
                 if let Some(index) = delete_grenade_index {
                     grenades.remove(index);
+                    if let Some((ref g_map, ref mut g_index)) = self.current_grenade
+                        && g_map == map
+                    {
+                        if *g_index == index {
+                            self.current_grenade = None;
+                        } else if *g_index > index {
+                            *g_index -= 1;
+                        }
+                    }
                     should_write = true;
                 }
             });

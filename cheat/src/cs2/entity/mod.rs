@@ -26,15 +26,34 @@ pub enum Entity {
     Inferno(Inferno),
     Smoke(Smoke),
     Molotov(Molotov),
-    Flashbang(BaseEntity),
-    HeGrenade(BaseEntity),
-    Decoy(BaseEntity),
+    Flashbang(BaseEntity, u32),
+    HeGrenade(BaseEntity, u32),
+    Decoy(BaseEntity, u32),
     Chicken(Chicken),
 }
 
-pub fn grenade_info(entity: BaseEntity, name: &'static str, cs2: &CS2) -> GrenadeInfo {
+#[derive(Clone, Copy)]
+pub enum CachedEntityKind {
+    PlayerController,
+    PlantedC4,
+    Inferno,
+    Smoke,
+    Molotov,
+    Flashbang,
+    HeGrenade,
+    Decoy,
+    Chicken,
+    Other,
+}
+
+pub fn grenade_info(
+    entity: BaseEntity,
+    handle: u32,
+    name: &'static str,
+    cs2: &CS2,
+) -> GrenadeInfo {
     GrenadeInfo {
-        entity: *entity,
+        entity: handle as usize,
         position: entity.position(cs2),
         name: name.to_owned(),
     }
@@ -96,12 +115,30 @@ impl CS2 {
             }
 
             let vtable: usize = self.process.read(entity);
-            let rtti: usize = self.process.read(vtable - 0x8);
-            let name_ptr: usize = self.process.read(rtti + 0x8);
-            let name = self.process.read_string(name_ptr);
+            let kind = if let Some(&cached) = self.vtable_cache.get(&vtable) {
+                cached
+            } else {
+                let rtti: usize = self.process.read(vtable - 0x8);
+                let name_ptr: usize = self.process.read(rtti + 0x8);
+                let name = self.process.read_string(name_ptr);
+                let kind = match name.as_str() {
+                    class::PLAYER_CONTROLLER => CachedEntityKind::PlayerController,
+                    class::PLANTED_C4 => CachedEntityKind::PlantedC4,
+                    class::INFERNO => CachedEntityKind::Inferno,
+                    class::SMOKE => CachedEntityKind::Smoke,
+                    class::MOLOTOV => CachedEntityKind::Molotov,
+                    class::FLASHBANG => CachedEntityKind::Flashbang,
+                    class::HE_GRENADE => CachedEntityKind::HeGrenade,
+                    class::DECOY => CachedEntityKind::Decoy,
+                    class::CHICKEN => CachedEntityKind::Chicken,
+                    _ => CachedEntityKind::Other,
+                };
+                self.vtable_cache.insert(vtable, kind);
+                kind
+            };
 
-            match name.as_str() {
-                class::PLAYER_CONTROLLER => {
+            match kind {
+                CachedEntityKind::PlayerController => {
                     let Some(player) = Player::from_controller(entity, self) else {
                         continue;
                     };
@@ -117,52 +154,82 @@ impl CS2 {
                         self.players.push(player);
                     }
                 }
-                class::PLANTED_C4 => {
+                CachedEntityKind::PlantedC4 => {
                     let planted_c4 = PlantedC4::new(entity);
                     if planted_c4.is_relevant(self) {
                         self.planted_c4 = Some(planted_c4)
                     }
                 }
-                class::INFERNO => {
-                    self.entities.push(Entity::Inferno(Inferno::new(entity)));
+                CachedEntityKind::Inferno => {
+                    self.entities
+                        .push(Entity::Inferno(Inferno::new(entity, handle)));
                 }
-                class::SMOKE => {
-                    self.entities.push(Entity::Smoke(Smoke::new(entity)));
+                CachedEntityKind::Smoke => {
+                    self.entities
+                        .push(Entity::Smoke(Smoke::new(entity, handle)));
                 }
-                class::MOLOTOV => self.entities.push(Entity::Molotov(Molotov::new(entity))),
-                class::FLASHBANG => self
+                CachedEntityKind::Molotov => {
+                    self.entities
+                        .push(Entity::Molotov(Molotov::new(entity, handle)));
+                }
+                CachedEntityKind::Flashbang => self
                     .entities
-                    .push(Entity::Flashbang(BaseEntity::new(entity))),
-                class::HE_GRENADE => self
+                    .push(Entity::Flashbang(BaseEntity::new(entity), handle)),
+                CachedEntityKind::HeGrenade => self
                     .entities
-                    .push(Entity::HeGrenade(BaseEntity::new(entity))),
-                class::DECOY => self.entities.push(Entity::Decoy(BaseEntity::new(entity))),
-                class::CHICKEN => self.entities.push(Entity::Chicken(Chicken::new(entity))),
-                _ => {
-                    // check if weapon
-                    let entity_identity: usize = self.process.read(entity + 0x10);
-                    if entity_identity == 0 {
-                        continue;
-                    }
-
-                    let name_pointer = self.process.read(entity_identity + 0x20);
+                    .push(Entity::HeGrenade(BaseEntity::new(entity), handle)),
+                CachedEntityKind::Decoy => self
+                    .entities
+                    .push(Entity::Decoy(BaseEntity::new(entity), handle)),
+                CachedEntityKind::Chicken => {
+                    self.entities.push(Entity::Chicken(Chicken::new(entity)))
+                }
+                CachedEntityKind::Other => {
+                    let name_pointer: usize =
+                        *bytemuck::from_bytes(&bucket[identity_offset + 0x20..identity_offset + 0x28]);
                     if name_pointer == 0 {
                         continue;
                     }
 
                     let name = self.process.read_string(name_pointer);
-
-                    if name.starts_with("weapon_") {
-                        if self.entity_has_owner(entity) {
-                            continue;
+                    match name.as_str() {
+                        "inferno" => {
+                            self.entities
+                                .push(Entity::Inferno(Inferno::new(entity, handle)));
                         }
+                        "smokegrenade_projectile" => {
+                            self.entities
+                                .push(Entity::Smoke(Smoke::new(entity, handle)));
+                        }
+                        "molotov_projectile" => {
+                            self.entities
+                                .push(Entity::Molotov(Molotov::new(entity, handle)));
+                        }
+                        "flashbang_projectile" => {
+                            self.entities
+                                .push(Entity::Flashbang(BaseEntity::new(entity), handle));
+                        }
+                        "hegrenade_projectile" => {
+                            self.entities
+                                .push(Entity::HeGrenade(BaseEntity::new(entity), handle));
+                        }
+                        "decoy_projectile" => {
+                            self.entities
+                                .push(Entity::Decoy(BaseEntity::new(entity), handle));
+                        }
+                        _ if name.starts_with("weapon_") => {
+                            if self.entity_has_owner(entity) {
+                                continue;
+                            }
 
-                        let weapon = weapon_from_entity(entity, self);
+                            let weapon = weapon_from_entity(entity, self);
 
-                        self.entities.push(Entity::Weapon {
-                            weapon,
-                            entity: BaseEntity::new(entity),
-                        });
+                            self.entities.push(Entity::Weapon {
+                                weapon,
+                                entity: BaseEntity::new(entity),
+                            });
+                        }
+                        _ => {}
                     }
                 }
             }

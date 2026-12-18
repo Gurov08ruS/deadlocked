@@ -35,11 +35,11 @@ impl AppState {
     pub fn overlay(&mut self, ui: &mut Ui, glow: &Arc<glow::Context>) {
         let painter = ui.layer_painter(egui::LayerId::background());
 
-        self.update_trails();
-        self.update_player_sounds();
         let data_arc = self.data.clone();
         let data_guard = data_arc.lock();
         let data = &*data_guard;
+        self.update_trails(data);
+        self.update_player_sounds(data);
         self.handle_bvh(data);
 
         if self.model_renderer.is_none() {
@@ -67,11 +67,16 @@ impl AppState {
             }
         }
 
-        if self.config.hud.dropped_weapons || self.config.hud.grenade_trails.enabled {
+        if self.config.hud.dropped_weapons
+            || self.config.hud.grenade_trails.enabled
+            || self.config.player.chicken
+        {
             for entity in &data.entities {
                 self.draw_entity(&painter, entity, data);
             }
         }
+        self.draw_trails(&painter, data);
+        self.draw_grenade_prediction(&painter, data);
 
         self.draw_bomb_timer(&painter, data);
         self.draw_fov_circle(&painter, data);
@@ -259,6 +264,9 @@ impl AppState {
     }
 
     fn grenade_manager(&self, data: &Data, painter: &Painter) {
+        if !data.in_game {
+            return;
+        }
         let position = data.local_player.position;
         let map = &data.map_name;
 
@@ -313,12 +321,14 @@ impl AppState {
         .filter_map(|p| world_to_screen(p, data))
         .collect();
 
-        let shape = Shape::convex_polygon(
-            points,
-            Color32::from_rgba_unmultiplied(0, 255, 0, 127),
-            Stroke::NONE,
-        );
-        painter.add(shape);
+        if points.len() >= 3 {
+            let shape = Shape::convex_polygon(
+                points,
+                Color32::from_rgba_unmultiplied(0, 255, 0, 127),
+                Stroke::NONE,
+            );
+            painter.add(shape);
+        }
 
         painter.circle_filled(
             center_screen,
@@ -347,8 +357,13 @@ impl AppState {
         const WORLD_UP: Vec3 = vec3(0.0, 0.0, 1.0);
         const CROSS_SIZE: f32 = 24.0;
 
-        let right = forward.cross(WORLD_UP).normalize();
-        let up = right.cross(forward).normalize();
+        let right_raw = forward.cross(WORLD_UP);
+        let right = if right_raw.length_squared() > 1e-6 {
+            right_raw.normalize()
+        } else {
+            Vec3::X
+        };
+        let up = right.cross(forward).normalize_or_zero();
 
         let v1 = center + right * CROSS_SIZE + up * CROSS_SIZE;
         let v2 = center + right * CROSS_SIZE - up * CROSS_SIZE;

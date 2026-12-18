@@ -96,6 +96,10 @@ impl CS2 {
         vec2_clamp(&mut aim_angles);
 
         let sensitivity = self.get_sensitivity() * local_player.fov_multiplier(self);
+        if !sensitivity.is_finite() || sensitivity <= f32::EPSILON {
+            self.grenade_align.is_aligning = false;
+            return false;
+        }
 
         let smooth = (align_config.smooth + 1.0).clamp(1.0, 50.0);
         let mouse_angles = vec2(

@@ -176,6 +176,14 @@ enum BvhNode {
     },
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct RayHit {
+    #[allow(dead_code)]
+    pub fraction: f32,
+    pub position: Vec3,
+    pub normal: Vec3,
+}
+
 #[derive(Clone, Copy)]
 struct MaterialHit {
     distance: f32,
@@ -333,6 +341,67 @@ impl Bvh {
         let direction = ray / distance;
         self.root
             .is_none_or(|root| !self.segment_intersect_node(root, start, direction, distance))
+    }
+
+    pub fn trace_ray(&self, start: Vec3, end: Vec3) -> Option<RayHit> {
+        let ray = end - start;
+        let distance = ray.length();
+        if !distance.is_finite() || distance <= f32::EPSILON {
+            return None;
+        }
+        let root = self.root?;
+        let direction = ray / distance;
+        let mut best_t = distance;
+        let mut best_normal = Vec3::ZERO;
+        let mut hit_any = false;
+        self.trace_node(root, start, direction, &mut best_t, &mut best_normal, &mut hit_any);
+        if !hit_any {
+            return None;
+        }
+        let fraction = (best_t / distance).clamp(0.0, 1.0);
+        Some(RayHit {
+            fraction,
+            position: start + direction * best_t,
+            normal: best_normal,
+        })
+    }
+
+    fn trace_node(
+        &self,
+        node_idx: usize,
+        origin: Vec3,
+        direction: Vec3,
+        best_t: &mut f32,
+        best_normal: &mut Vec3,
+        hit_any: &mut bool,
+    ) {
+        let node = &self.nodes[node_idx];
+        if !node.aabb().ray_intersect(origin, direction, *best_t) {
+            return;
+        }
+        match node {
+            BvhNode::Leaf { primitives, .. } => {
+                for &idx in primitives {
+                    let tri = &self.triangles[idx];
+                    if let Some((t, _, _)) = tri.ray_intersect(origin, direction)
+                        && t >= 0.0
+                        && t < *best_t
+                    {
+                        *best_t = t;
+                        let mut normal = (tri.v1 - tri.v0).cross(tri.v2 - tri.v0).normalize_or_zero();
+                        if normal.dot(direction) > 0.0 {
+                            normal = -normal;
+                        }
+                        *best_normal = normal;
+                        *hit_any = true;
+                    }
+                }
+            }
+            BvhNode::Branch { left, right, .. } => {
+                self.trace_node(*left, origin, direction, best_t, best_normal, hit_any);
+                self.trace_node(*right, origin, direction, best_t, best_normal, hit_any);
+            }
+        }
     }
 
     pub fn estimate_penetration_damage(
@@ -634,5 +703,51 @@ impl BvhNode {
             BvhNode::Branch { aabb, .. } => aabb,
             BvhNode::Leaf { aabb, .. } => aabb,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn floor_bvh(z: f32) -> Bvh {
+        let mut bvh = Bvh::new();
+        let triangles = vec![
+            Triangle::new(
+                Vec3::new(-500.0, -500.0, z),
+                Vec3::new(500.0, -500.0, z),
+                Vec3::new(500.0, 500.0, z),
+                0,
+                0,
+            ),
+            Triangle::new(
+                Vec3::new(-500.0, -500.0, z),
+                Vec3::new(500.0, 500.0, z),
+                Vec3::new(-500.0, 500.0, z),
+                0,
+                0,
+            ),
+        ];
+        bvh.set(triangles, vec![SurfaceMaterial::default()]);
+        bvh.build();
+        bvh
+    }
+
+    #[test]
+    fn trace_ray_hits_with_opposing_normal() {
+        let bvh = floor_bvh(0.0);
+        let hit = bvh
+            .trace_ray(Vec3::new(0.0, 0.0, 100.0), Vec3::new(0.0, 0.0, -100.0))
+            .expect("ray should hit floor");
+        assert!((hit.fraction - 0.5).abs() < 1e-4);
+        assert!((hit.position.z - 0.0).abs() < 1e-4);
+        assert!(hit.normal.z > 0.99);
+    }
+
+    #[test]
+    fn trace_ray_returns_none_on_miss() {
+        let bvh = floor_bvh(0.0);
+        let hit = bvh.trace_ray(Vec3::new(0.0, 0.0, 10.0), Vec3::new(0.0, 0.0, 100.0));
+        assert!(hit.is_none());
     }
 }

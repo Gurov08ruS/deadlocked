@@ -56,6 +56,16 @@ pub struct Data {
     pub hit_sequence: u64,
     #[serde(skip)]
     pub kill_sequence: u64,
+    #[serde(skip)]
+    pub grenade_prediction: Option<GrenadePrediction>,
+}
+
+#[derive(Default, Clone)]
+pub struct GrenadePrediction {
+    pub weapon: Weapon,
+    pub points: Vec<Vec3>,
+    pub bounces: Vec<Vec3>,
+    pub end: Vec3,
 }
 
 #[derive(Default, Serialize, Deserialize)]

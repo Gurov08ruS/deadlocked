@@ -182,6 +182,7 @@ impl Default for CrosshairConfig {
 #[serde(default)]
 pub struct TrailConfig {
     pub enabled: bool,
+    pub prediction: bool,
     pub inferno_poly: bool,
     pub smoke: Color32,
     pub molotov: Color32,
@@ -195,6 +196,7 @@ impl Default for TrailConfig {
     fn default() -> Self {
         Self {
             enabled: true,
+            prediction: true,
             inferno_poly: true,
             smoke: Color32::GREEN,
             molotov: Color32::LIGHT_RED,

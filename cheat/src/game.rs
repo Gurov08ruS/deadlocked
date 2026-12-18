@@ -17,6 +17,7 @@ use crate::{
 pub struct GameManager {
     channel: Channel<UiMessage, GameMessage>,
     data: Arc<Mutex<Data>>,
+    scratch_data: Data,
     config: Config,
     mouse: Mouse,
     cs2: CS2,
@@ -36,6 +37,7 @@ impl GameManager {
         Self {
             channel,
             data,
+            scratch_data: Data::default(),
             config: Config::default(),
             mouse,
             cs2: CS2::new(),
@@ -76,9 +78,10 @@ impl GameManager {
                     previous_status = GameStatus::Working;
                 }
                 self.cs2.run(&self.config, &mut self.mouse);
-                let mut data = self.data.lock();
-                self.cs2.data(&self.config, &mut data);
+                self.cs2.data(&self.config, &mut self.scratch_data);
+                std::mem::swap(&mut *self.data.lock(), &mut self.scratch_data);
             } else {
+                self.scratch_data = Data::default();
                 *self.data.lock() = Data::default();
             }
 

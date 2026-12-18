@@ -31,6 +31,37 @@ impl WeaponEntity {
         };
         data.is_valid().then_some(data)
     }
+
+    pub fn grenade_state(&self, cs2: &CS2) -> GrenadeState {
+        let throw_strength: f32 = cs2
+            .process
+            .read(self.entity + cs2.offsets.grenade.throw_strength);
+        let pin_pulled = cs2
+            .process
+            .read::<u8>(self.entity + cs2.offsets.grenade.pin_pulled)
+            != 0;
+        let throw_time: f32 = cs2
+            .process
+            .read(self.entity + cs2.offsets.grenade.throw_time);
+        let redraw = cs2
+            .process
+            .read::<u8>(self.entity + cs2.offsets.grenade.redraw)
+            != 0;
+        GrenadeState {
+            throw_strength,
+            pin_pulled,
+            throw_time,
+            redraw,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct GrenadeState {
+    pub throw_strength: f32,
+    pub pin_pulled: bool,
+    pub throw_time: f32,
+    pub redraw: bool,
 }
 
 #[derive(Clone, Copy, Debug)]

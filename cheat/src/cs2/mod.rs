@@ -1,4 +1,7 @@
-use std::time::{Duration, Instant};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 use glam::{IVec2, Mat4, Vec2, Vec3};
 use shared::{Bones, Data, EntityInfo, PlayerData, Weapon, WeaponInfo};
@@ -11,7 +14,7 @@ use crate::{
     constants::cs2,
     cs2::{
         entity::{
-            Entity, grenade_info,
+            CachedEntityKind, Entity, grenade_info,
             planted_c4::PlantedC4,
             player::Player,
             weapon::{weapon_clip_ammo, weapon_reserve_ammo},
@@ -52,6 +55,7 @@ pub struct CS2 {
     players: Vec<Player>,
     dead_players: Vec<Player>,
     entities: Vec<Entity>,
+    vtable_cache: HashMap<usize, CachedEntityKind>,
     recoil: Recoil,
     aim: Aimbot,
     trigger: Triggerbot,
@@ -61,8 +65,11 @@ pub struct CS2 {
     weapon: Weapon,
     planted_c4: Option<PlantedC4>,
     last_cache: Instant,
+    last_bvh_check: Instant,
     previous_hits: Option<i32>,
     previous_kills: Option<i32>,
+    hit_sequence: u64,
+    kill_sequence: u64,
 }
 
 impl CS2 {
@@ -92,6 +99,7 @@ impl CS2 {
         };
         utils::info!("offsets found");
 
+        self.vtable_cache.clear();
         self.is_valid = true;
     }
 
@@ -104,10 +112,13 @@ impl CS2 {
 
         self.input.update(&self.process, &self.offsets);
 
-        if self.last_cache.elapsed() > Duration::from_millis(200) {
+        if self.last_cache.elapsed() > Duration::from_millis(50) {
             self.cache_entities();
-            self.check_bvh();
             self.last_cache = Instant::now();
+        }
+        if self.last_bvh_check.elapsed() > Duration::from_millis(200) {
+            self.check_bvh();
+            self.last_bvh_check = Instant::now();
         }
 
         for entity in &self.entities {
@@ -147,6 +158,7 @@ impl CS2 {
         data.entities.clear();
         data.map_build_date.clear();
         data.bvh_available = false;
+        data.grenade_prediction = None;
 
         let sdl_window: usize = self.process.read(self.offsets.direct.sdl_window);
         data.window_focused = sdl_window != 0;
@@ -166,6 +178,8 @@ impl CS2 {
             self.previous_kills = None;
             data.weapon = Weapon::default();
             data.in_game = false;
+            data.hit_sequence = self.hit_sequence;
+            data.kill_sequence = self.kill_sequence;
             return;
         };
         let spectator_target = local_player.spectator_target(self);
@@ -177,6 +191,8 @@ impl CS2 {
             data.weapon = Weapon::default();
             data.in_game = false;
             data.esp_active = false;
+            data.hit_sequence = self.hit_sequence;
+            data.kill_sequence = self.kill_sequence;
             return;
         }
         let observer = spectator_target.as_ref().unwrap_or(&local_player);
@@ -187,22 +203,27 @@ impl CS2 {
         Self::update_counter(
             &mut self.previous_hits,
             current_hits,
-            &mut data.hit_sequence,
+            &mut self.hit_sequence,
         );
         Self::update_counter(
             &mut self.previous_kills,
             current_kills,
-            &mut data.kill_sequence,
+            &mut self.kill_sequence,
         );
+        data.hit_sequence = self.hit_sequence;
+        data.kill_sequence = self.kill_sequence;
         let is_ffa = self.is_ffa();
         let active_pawn = observer.pawn;
+        let observer_eye = observer.eye_position(self);
+        let need_full_skeleton = config.player.draw_model != crate::config::player::DrawMode::None;
 
         for player in &self.players {
             if spectator_target.is_some() && player.pawn == active_pawn {
                 continue;
             }
 
-            let (bones, skeleton) = player.skeleton_and_bones_with_visibility(self, observer);
+            let (bones, skeleton, visible) =
+                player.skeleton_and_bones_with_visibility(self, observer_eye, need_full_skeleton);
             let player_data = PlayerData {
                 steam_id: player.steam_id(self),
                 money: player.money(self),
@@ -211,7 +232,7 @@ impl CS2 {
                 max_health: player.max_health(self),
                 armor: player.armor(self),
                 position: player.position(self),
-                head: player.bone_position(self, Bones::Head.u64()),
+                head: bones.get(&Bones::Head).copied().unwrap_or_default(),
                 name: player.name(self),
                 model_name: player.model_name(self),
                 weapon: player.weapon(self),
@@ -221,7 +242,7 @@ impl CS2 {
                 has_defuser: player.has_defuser(self),
                 has_helmet: player.has_helmet(self),
                 has_bomb: player.has_bomb(self),
-                visible: player.visible(self, observer),
+                visible,
                 color: player.color(self),
                 rotation: player.rotation(self),
                 sound: player.is_making_sound(self),
@@ -245,8 +266,6 @@ impl CS2 {
             }
         }
 
-        let (local_bones, local_skeleton) =
-            local_player.skeleton_and_bones_with_visibility(self, &local_player);
         data.local_player = PlayerData {
             steam_id: local_player.steam_id(self),
             money: local_player.money(self),
@@ -263,8 +282,8 @@ impl CS2 {
                 local_player.clip_ammo(self),
                 local_player.reserve_ammo(self),
             ),
-            bones: local_bones,
-            skeleton: local_skeleton,
+            bones: std::collections::HashMap::new(),
+            skeleton: Vec::new(),
             has_defuser: local_player.has_defuser(self),
             has_helmet: local_player.has_helmet(self),
             has_bomb: local_player.has_bomb(self),
@@ -279,7 +298,7 @@ impl CS2 {
 
         data.entities.clear();
         for entity in &self.entities {
-            data.entities.push(match entity {
+            let info = match entity {
                 Entity::Weapon { weapon, entity } => EntityInfo::Weapon(WeaponInfo {
                     weapon: weapon.clone(),
                     position: Player::entity(**entity).position(self),
@@ -288,21 +307,59 @@ impl CS2 {
                         weapon_reserve_ammo(**entity, self),
                     ),
                 }),
-                Entity::Inferno(inferno) => EntityInfo::Inferno(inferno.info(self)),
-                Entity::Smoke(smoke) => EntityInfo::Smoke(smoke.info(self)),
-                Entity::Molotov(molotov) => EntityInfo::Molotov(molotov.info(self)),
-                Entity::Flashbang(entity) => {
-                    EntityInfo::Flashbang(grenade_info(*entity, "Flashbang", self))
+                Entity::Inferno(inferno) => {
+                    let info = inferno.info(self);
+                    if !info.position.is_finite() || info.position.length_squared() < 1.0 {
+                        continue;
+                    }
+                    EntityInfo::Inferno(info)
                 }
-                Entity::HeGrenade(entity) => {
-                    EntityInfo::HeGrenade(grenade_info(*entity, "HE Grenade", self))
+                Entity::Smoke(smoke) => {
+                    let info = smoke.info(self);
+                    if !info.position.is_finite() || info.position.length_squared() < 1.0 {
+                        continue;
+                    }
+                    EntityInfo::Smoke(info)
                 }
-                Entity::Decoy(entity) => EntityInfo::Decoy(grenade_info(*entity, "Decoy", self)),
+                Entity::Molotov(molotov) => {
+                    let info = molotov.info(self);
+                    if !info.position.is_finite() || info.position.length_squared() < 1.0 {
+                        continue;
+                    }
+                    EntityInfo::Molotov(info)
+                }
+                Entity::Flashbang(entity, handle) => {
+                    let info = grenade_info(*entity, *handle, "Flashbang", self);
+                    if !info.position.is_finite() || info.position.length_squared() < 1.0 {
+                        continue;
+                    }
+                    EntityInfo::Flashbang(info)
+                }
+                Entity::HeGrenade(entity, handle) => {
+                    let info = grenade_info(*entity, *handle, "HE Grenade", self);
+                    if !info.position.is_finite() || info.position.length_squared() < 1.0 {
+                        continue;
+                    }
+                    EntityInfo::HeGrenade(info)
+                }
+                Entity::Decoy(entity, handle) => {
+                    let info = grenade_info(*entity, *handle, "Decoy", self);
+                    if !info.position.is_finite() || info.position.length_squared() < 1.0 {
+                        continue;
+                    }
+                    EntityInfo::Decoy(info)
+                }
                 Entity::Chicken(chicken) => EntityInfo::Chicken(chicken.info(self)),
-            });
+            };
+            data.entities.push(info);
         }
 
         data.weapon = local_player.weapon(self);
+        data.grenade_prediction = if spectator_target.is_none() {
+            self.predict_grenade(config, &local_player, &data.weapon)
+        } else {
+            None
+        };
         data.in_game = true;
         data.is_ffa = is_ffa;
         data.map_name = self.current_map();
@@ -318,7 +375,7 @@ impl CS2 {
         } else {
             false
         };
-        data.grenade_align_active = self.input.is_key_pressed(config.aim.grenade_align.hotkey);
+        data.grenade_align_active = self.grenade_align.is_aligning;
         data.esp_active = self.esp_enabled(config);
 
         data.view_matrix = self.process.read::<Mat4>(self.offsets.direct.view_matrix);
@@ -347,6 +404,7 @@ impl CS2 {
             players: Vec::with_capacity(64),
             dead_players: Vec::with_capacity(12),
             entities: Vec::with_capacity(128),
+            vtable_cache: HashMap::with_capacity(64),
             recoil: Recoil::default(),
             aim: Aimbot::default(),
             trigger: Triggerbot::default(),
@@ -356,8 +414,11 @@ impl CS2 {
             weapon: Weapon::default(),
             planted_c4: None,
             last_cache: Instant::now(),
+            last_bvh_check: Instant::now(),
             previous_hits: None,
             previous_kills: None,
+            hit_sequence: 0,
+            kill_sequence: 0,
         }
     }
 

@@ -95,6 +95,23 @@ impl Process {
         P::try_from(self.read::<T>(address)).unwrap_or_default()
     }
 
+    pub fn read_slice<T: Pod>(&self, address: usize, out: &mut [T]) -> isize {
+        if address == 0 || out.is_empty() {
+            return 0;
+        }
+        let bytes: &mut [u8] = bytemuck::cast_slice_mut(out);
+        let local_iov = iovec {
+            iov_base: bytes.as_mut_ptr() as *mut libc::c_void,
+            iov_len: bytes.len(),
+        };
+        let remote_iov = iovec {
+            iov_base: address as *mut libc::c_void,
+            iov_len: bytes.len(),
+        };
+
+        unsafe { process_vm_readv(self.pid, &local_iov, 1, &remote_iov, 1, 0) }
+    }
+
     pub fn read_vec(&self, address: usize, length: usize) -> Vec<u8> {
         let mut buffer = vec![0u8; length];
 
@@ -172,10 +189,38 @@ impl Process {
     }
 
     pub fn read_string(&self, address: usize) -> String {
-        let max_len = 1024;
-        let chunk = self.read_vec(address, max_len);
-        let len = chunk.iter().position(|&b| b == 0).unwrap_or(max_len);
-        String::from_utf8(chunk[..len].to_vec()).unwrap_or_default()
+        if address == 0 {
+            return String::new();
+        }
+        let mut buf = [0u8; 256];
+        let n = self.read_slice(address, &mut buf);
+        if n <= 0 {
+            return String::new();
+        }
+        let n = (n as usize).min(buf.len());
+        if let Some(len) = buf[..n].iter().position(|&b| b == 0) {
+            return std::str::from_utf8(&buf[..len])
+                .map(str::to_owned)
+                .unwrap_or_default();
+        }
+        if n == buf.len() {
+            let mut big = [0u8; 1024];
+            let big_n = self.read_slice(address, &mut big);
+            if big_n <= 0 {
+                return String::new();
+            }
+            let big_n = (big_n as usize).min(big.len());
+            let len = big[..big_n]
+                .iter()
+                .position(|&b| b == 0)
+                .unwrap_or(big_n);
+            return std::str::from_utf8(&big[..len])
+                .map(str::to_owned)
+                .unwrap_or_default();
+        }
+        std::str::from_utf8(&buf[..n])
+            .map(str::to_owned)
+            .unwrap_or_default()
     }
 
     pub fn read_bytes(&self, address: usize, count: usize) -> Vec<u8> {

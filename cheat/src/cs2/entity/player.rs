@@ -442,8 +442,9 @@ impl Player {
     pub fn skeleton_and_bones_with_visibility(
         &self,
         cs2: &CS2,
-        local_player: &Player,
-    ) -> (HashMap<Bones, Vec3>, Vec<BoneTransform>) {
+        eye_position: Vec3,
+        full_skeleton: bool,
+    ) -> (HashMap<Bones, Vec3>, Vec<BoneTransform>, bool) {
         // read the skeleton once for esp and models
         let mut bones = HashMap::with_capacity(Bones::iter().len());
         let gs_node = self.game_scene_node(cs2);
@@ -453,17 +454,25 @@ impl Player {
                 + cs2.offsets.model_state.skeleton_instance,
         );
         if bone_data == 0 {
-            return (bones, Vec::new());
+            return (bones, Vec::new(), false);
         }
 
-        let mut skeleton = (0..MESH_SKELETON_BONE_COUNT)
-            .map(|index| BoneTransform::from_memory(cs2.process.read(bone_data + index * 32)))
-            .collect::<Vec<_>>();
+        let bone_count = if full_skeleton {
+            MESH_SKELETON_BONE_COUNT
+        } else {
+            Bones::RightFoot.u64() as usize + 1
+        };
+        let mut raw = [[0.0f32; 8]; MESH_SKELETON_BONE_COUNT];
+        cs2.process.read_slice(bone_data, &mut raw[..bone_count]);
+        let mut skeleton: Vec<BoneTransform> = raw[..bone_count]
+            .iter()
+            .copied()
+            .map(BoneTransform::from_memory)
+            .collect();
         for bone in Bones::iter() {
             bones.insert(bone, skeleton[bone.u64() as usize].position);
         }
 
-        let eye_position = local_player.eye_position(cs2);
         let spotted = self.spotted_mask(cs2) & (1 << cs2.target.local_pawn_index) != 0;
         for bone in &mut skeleton {
             bone.visibility = cs2
@@ -472,7 +481,19 @@ impl Player {
                 .map(|bvh| bvh.has_line_of_sight(eye_position, bone.position) as u8 as f32)
                 .unwrap_or(spotted as u8 as f32);
         }
-        (bones, skeleton)
+
+        const CHECKED_BONES: [Bones; 5] = [
+            Bones::Head,
+            Bones::LeftFoot,
+            Bones::RightFoot,
+            Bones::LeftHand,
+            Bones::RightHand,
+        ];
+        let visible = CHECKED_BONES
+            .iter()
+            .any(|bone| skeleton[bone.u64() as usize].visibility >= 0.5);
+
+        (bones, skeleton, visible)
     }
 
     pub fn shots_fired(&self, cs2: &CS2) -> i32 {

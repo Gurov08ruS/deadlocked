@@ -73,6 +73,14 @@ impl AppState {
 
                 if checkbox(
                     ui,
+                    "Grenade Prediction",
+                    &mut self.config.hud.grenade_trails.prediction,
+                ) {
+                    self.send_config_game();
+                }
+
+                if checkbox(
+                    ui,
                     "Inferno Polygon",
                     &mut self.config.hud.grenade_trails.inferno_poly,
                 ) {

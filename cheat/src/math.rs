@@ -74,6 +74,58 @@ pub fn world_to_screen(position: &Vec3, data: &Data) -> Option<egui::Pos2> {
     Some(egui::pos2(screen_position.x, screen_position.y))
 }
 
+pub fn project_line_segment(a: &Vec3, b: &Vec3, data: &Data) -> Option<[egui::Pos2; 2]> {
+    const W_MIN: f32 = 0.001;
+    let vm = &data.view_matrix;
+
+    let clip_a = [
+        vm.x_axis.x * a.x + vm.x_axis.y * a.y + vm.x_axis.z * a.z + vm.x_axis.w,
+        vm.y_axis.x * a.x + vm.y_axis.y * a.y + vm.y_axis.z * a.z + vm.y_axis.w,
+        vm.w_axis.x * a.x + vm.w_axis.y * a.y + vm.w_axis.z * a.z + vm.w_axis.w,
+    ];
+    let clip_b = [
+        vm.x_axis.x * b.x + vm.x_axis.y * b.y + vm.x_axis.z * b.z + vm.x_axis.w,
+        vm.y_axis.x * b.x + vm.y_axis.y * b.y + vm.y_axis.z * b.z + vm.y_axis.w,
+        vm.w_axis.x * b.x + vm.w_axis.y * b.y + vm.w_axis.z * b.z + vm.w_axis.w,
+    ];
+
+    if clip_a[2] < W_MIN && clip_b[2] < W_MIN {
+        return None;
+    }
+
+    let lerp_clip = |from: [f32; 3], to: [f32; 3]| -> [f32; 3] {
+        let t = (W_MIN - from[2]) / (to[2] - from[2]);
+        [
+            from[0] + (to[0] - from[0]) * t,
+            from[1] + (to[1] - from[1]) * t,
+            W_MIN,
+        ]
+    };
+
+    let ca = if clip_a[2] < W_MIN {
+        lerp_clip(clip_a, clip_b)
+    } else {
+        clip_a
+    };
+    let cb = if clip_b[2] < W_MIN {
+        lerp_clip(clip_b, clip_a)
+    } else {
+        clip_b
+    };
+
+    let half_size = Vec2::new(data.window_size.x * 0.5, data.window_size.y * 0.5);
+    let to_screen = |clip: [f32; 3]| -> egui::Pos2 {
+        let ndc_x = clip[0] / clip[2];
+        let ndc_y = clip[1] / clip[2];
+        egui::pos2(
+            half_size.x + 0.5 * ndc_x * data.window_size.x + 0.5,
+            half_size.y - 0.5 * ndc_y * data.window_size.y + 0.5,
+        )
+    };
+
+    Some([to_screen(ca), to_screen(cb)])
+}
+
 pub fn world_to_screen_normalized(position: &Vec3, data: &Data) -> egui::Pos2 {
     let vm = &data.view_matrix;
     let mut screen_position = Vec2::new(
@@ -154,5 +206,43 @@ pub fn record_acceleration(
         if history.len() > max_size {
             history.pop_back();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::Mat4;
+
+    fn test_data() -> Data {
+        let mut data = Data::default();
+        data.window_size = Vec2::new(1920.0, 1080.0);
+        // Row-major view matrix: x_axis = X, y_axis = Y, w_axis = Z (maps z -> w)
+        data.view_matrix = Mat4::from_cols_array(&[
+            1.0, 0.0, 0.0, 0.0, //
+            0.0, 1.0, 0.0, 0.0, //
+            0.0, 0.0, 0.0, 0.0, //
+            0.0, 0.0, 1.0, 0.0,
+        ]);
+        data
+    }
+
+    #[test]
+    fn project_line_segment_handles_front_clip_and_behind() {
+        let data = test_data();
+
+        // Both endpoints in front
+        let seg = project_line_segment(&Vec3::new(0.0, 0.0, 2.0), &Vec3::new(1.0, 0.0, 2.0), &data);
+        assert!(seg.is_some());
+
+        // One endpoint behind camera (w < 0), one in front (w > 0) -> clipped to near plane
+        let clipped =
+            project_line_segment(&Vec3::new(0.0, 0.0, -5.0), &Vec3::new(0.0, 0.0, 5.0), &data);
+        assert!(clipped.is_some());
+
+        // Both endpoints behind camera -> None
+        let behind =
+            project_line_segment(&Vec3::new(0.0, 0.0, -5.0), &Vec3::new(1.0, 0.0, -2.0), &data);
+        assert!(behind.is_none());
     }
 }

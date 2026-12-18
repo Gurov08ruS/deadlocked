@@ -1,11 +1,11 @@
 use std::{collections::HashMap, time::Instant};
 
 use egui::{Color32, Painter, Pos2, Stroke, vec2};
-use shared::{ChickenBones, ChickenInfo, Data, EntityInfo, GrenadeInfo, InfernoInfo, MolotovInfo};
+use shared::{ChickenBones, ChickenInfo, Data, EntityInfo, GrenadeInfo, InfernoInfo, MolotovInfo, Weapon};
 
 use crate::{
     config::player::DrawMode,
-    math::world_to_screen,
+    math::{project_line_segment, world_to_screen},
     ui::{app::AppState, overlay::convex_hull, trail::Trail},
 };
 
@@ -42,29 +42,15 @@ impl AppState {
             }
             EntityInfo::Inferno(inferno) => self.inferno(painter, data, inferno),
             EntityInfo::Molotov(molotov) => self.molotov(painter, data, molotov),
-            EntityInfo::Smoke(info) => {
-                self.draw_grenade(painter, data, info, self.config.hud.grenade_trails.smoke)
-            }
-            EntityInfo::Flashbang(info) => {
-                self.draw_grenade(painter, data, info, self.config.hud.grenade_trails.flash)
-            }
-            EntityInfo::HeGrenade(info) => {
-                self.draw_grenade(painter, data, info, self.config.hud.grenade_trails.he)
-            }
-            EntityInfo::Decoy(info) => {
-                self.draw_grenade(painter, data, info, self.config.hud.grenade_trails.decoy)
-            }
+            EntityInfo::Smoke(info) => self.draw_grenade(painter, data, info),
+            EntityInfo::Flashbang(info) => self.draw_grenade(painter, data, info),
+            EntityInfo::HeGrenade(info) => self.draw_grenade(painter, data, info),
+            EntityInfo::Decoy(info) => self.draw_grenade(painter, data, info),
             EntityInfo::Chicken(info) => self.draw_chicken(painter, data, info),
         };
     }
 
-    fn draw_grenade(
-        &self,
-        painter: &Painter,
-        data: &Data,
-        info: &GrenadeInfo,
-        trail_color: Color32,
-    ) {
+    fn draw_grenade(&self, painter: &Painter, data: &Data, info: &GrenadeInfo) {
         if !self.config.hud.grenade_trails.enabled {
             return;
         }
@@ -81,23 +67,67 @@ impl AppState {
             cat.color,
             cat.font_size,
         );
+    }
 
-        let stroke = Stroke::new(self.config.hud.line_width, trail_color);
-        let Some(trail) = self.trails.get(&info.entity) else {
+    pub fn draw_trails(&self, painter: &Painter, data: &Data) {
+        if !self.config.hud.grenade_trails.enabled {
+            return;
+        }
+        for trail in self.trails.values() {
+            if trail.color == Color32::TRANSPARENT || trail.trail.len() < 2 {
+                continue;
+            }
+            let stroke = Stroke::new(self.config.hud.line_width, trail.color);
+            for window in trail.trail.windows(2) {
+                if let [v1, v2] = window
+                    && let Some(segment) = project_line_segment(v1, v2, data)
+                {
+                    painter.line_segment(segment, stroke);
+                }
+            }
+        }
+    }
+
+    pub fn draw_grenade_prediction(&self, painter: &Painter, data: &Data) {
+        if !self.config.hud.grenade_trails.enabled || !self.config.hud.grenade_trails.prediction {
+            return;
+        }
+        let Some(prediction) = &data.grenade_prediction else {
             return;
         };
-        for window in trail.trail.windows(2) {
-            if let [v1, v2] = window {
-                use crate::math::world_to_screen;
+        if prediction.points.len() < 2 {
+            return;
+        }
 
-                let Some(v1) = world_to_screen(v1, data) else {
-                    continue;
-                };
-                let Some(v2) = world_to_screen(v2, data) else {
-                    continue;
-                };
-                painter.line_segment([v1, v2], stroke);
+        let colors = &self.config.hud.grenade_trails;
+        let color = match prediction.weapon {
+            Weapon::Smoke => colors.smoke,
+            Weapon::Molotov => colors.molotov,
+            Weapon::Incendiary => colors.incendiary,
+            Weapon::Flashbang => colors.flash,
+            Weapon::HE => colors.he,
+            Weapon::Decoy => colors.decoy,
+            _ => return,
+        };
+
+        let stroke = Stroke::new(self.config.hud.line_width, color);
+        for window in prediction.points.windows(2) {
+            if let [v1, v2] = window
+                && let Some(segment) = project_line_segment(v1, v2, data)
+            {
+                painter.line_segment(segment, stroke);
             }
+        }
+
+        for bounce in &prediction.bounces {
+            if let Some(screen) = world_to_screen(bounce, data) {
+                painter.circle_filled(screen, 3.5, color);
+            }
+        }
+
+        if let Some(end_screen) = world_to_screen(&prediction.end, data) {
+            painter.circle_stroke(end_screen, 8.0, stroke);
+            painter.circle_filled(end_screen, 3.0, color);
         }
     }
 
@@ -113,7 +143,8 @@ impl AppState {
             .filter_map(|p| {
                 use crate::math::world_to_screen;
 
-                let p = p + (p - inferno.position).clamp_length(60.0, 60.0);
+                let dir = (*p - inferno.position).normalize_or_zero();
+                let p = *p + dir * 60.0;
                 world_to_screen(&p, data)
             })
             .collect();
@@ -128,60 +159,65 @@ impl AppState {
         );
         painter.add(shape);
 
-        self.draw_grenade(painter, data, &inferno.grenade(), Color32::TRANSPARENT);
+        self.draw_grenade(painter, data, &inferno.grenade());
     }
 
     fn molotov(&self, painter: &Painter, data: &Data, molotov: &MolotovInfo) {
         if !self.config.hud.grenade_trails.enabled {
             return;
         }
-        if molotov.is_incendiary {
-            self.draw_grenade(
-                painter,
-                data,
-                &molotov.grenade(),
-                self.config.hud.grenade_trails.incendiary,
-            );
-        } else {
-            self.draw_grenade(
-                painter,
-                data,
-                &molotov.grenade(),
-                self.config.hud.grenade_trails.molotov,
-            );
-        }
+        self.draw_grenade(painter, data, &molotov.grenade());
     }
 
-    pub fn update_trails(&mut self) {
-        let data = self.data.lock();
+    pub fn update_trails(&mut self, data: &Data) {
+        if !data.in_game {
+            self.trails.clear();
+            return;
+        }
+        let now = Instant::now();
+        let colors = &self.config.hud.grenade_trails;
         for entity in &data.entities {
-            let (entity, position) = match entity {
-                EntityInfo::Inferno(info) => (info.entity, info.position),
-                EntityInfo::Smoke(info) => (info.entity, info.position),
-                EntityInfo::Molotov(info) => (info.entity, info.position),
-                EntityInfo::Flashbang(info) | EntityInfo::HeGrenade(info) => {
-                    (info.entity, info.position)
-                }
+            let (entity, position, color) = match entity {
+                EntityInfo::Smoke(info) => (info.entity, info.position, colors.smoke),
+                EntityInfo::Molotov(info) => (
+                    info.entity,
+                    info.position,
+                    if info.is_incendiary {
+                        colors.incendiary
+                    } else {
+                        colors.molotov
+                    },
+                ),
+                EntityInfo::Flashbang(info) => (info.entity, info.position, colors.flash),
+                EntityInfo::HeGrenade(info) => (info.entity, info.position, colors.he),
+                EntityInfo::Decoy(info) => (info.entity, info.position, colors.decoy),
                 _ => continue,
             };
+            if !position.is_finite() || position.length_squared() < 1.0 {
+                continue;
+            }
             if let Some(trail) = self.trails.get_mut(&entity) {
-                if (position - trail.trail.last().unwrap()).length() < 1.0 {
-                    continue;
+                trail.last_update = now;
+                trail.color = color;
+                if trail
+                    .trail
+                    .last()
+                    .is_none_or(|last| (position - *last).length() >= 1.0)
+                {
+                    trail.trail.push(position);
                 }
-                trail.trail.push(position);
-                trail.last_update = Instant::now();
             } else {
                 self.trails.insert(
                     entity,
                     Trail {
                         trail: vec![position],
-                        last_update: Instant::now(),
+                        color,
+                        last_update: now,
                     },
                 );
             }
         }
 
-        let now = Instant::now();
         self.trails
             .retain(|_k, trail| now.duration_since(trail.last_update) < Trail::MAX_AGE);
     }

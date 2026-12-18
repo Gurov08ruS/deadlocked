@@ -7,17 +7,19 @@ use egui::{Color32, Rgba};
 #[derive(Clone, PartialEq)]
 pub struct Smoke {
     entity: BaseEntity,
+    handle: u32,
 }
 
 impl Smoke {
-    pub fn new(entity: usize) -> Self {
+    pub fn new(entity: usize, handle: u32) -> Self {
         Self {
             entity: BaseEntity::new(entity),
+            handle,
         }
     }
 
     pub fn info(&self, cs2: &CS2) -> GrenadeInfo {
-        grenade_info(self.entity, "Smoke", cs2)
+        grenade_info(self.entity, self.handle, "Smoke", cs2)
     }
 
     pub fn disable(&self, cs2: &CS2) {
