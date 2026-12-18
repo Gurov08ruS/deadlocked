@@ -19,17 +19,48 @@ impl WeaponEntity {
         if address == 0 {
             return None;
         }
+        if let Some(cached) = cs2.vdata_cache.borrow().get(&address).copied() {
+            return cached;
+        }
 
         let offsets = &cs2.offsets.weapon_vdata;
-        let data = WeaponVData {
-            damage: cs2.process.read(address + offsets.damage),
-            headshot_multiplier: cs2.process.read(address + offsets.headshot_multiplier),
-            armor_ratio: cs2.process.read(address + offsets.armor_ratio),
-            penetration: cs2.process.read(address + offsets.penetration),
-            range: cs2.process.read(address + offsets.range),
-            range_modifier: cs2.process.read(address + offsets.range_modifier),
+        let mut data = WeaponVData {
+            damage: 0,
+            headshot_multiplier: 0.0,
+            armor_ratio: 0.0,
+            penetration: 0.0,
+            range: 0.0,
+            range_modifier: 0.0,
         };
-        data.is_valid().then_some(data)
+        cs2.process.read_batch(&mut [
+            (
+                address + offsets.damage,
+                bytemuck::bytes_of_mut(&mut data.damage),
+            ),
+            (
+                address + offsets.headshot_multiplier,
+                bytemuck::bytes_of_mut(&mut data.headshot_multiplier),
+            ),
+            (
+                address + offsets.armor_ratio,
+                bytemuck::bytes_of_mut(&mut data.armor_ratio),
+            ),
+            (
+                address + offsets.penetration,
+                bytemuck::bytes_of_mut(&mut data.penetration),
+            ),
+            (
+                address + offsets.range,
+                bytemuck::bytes_of_mut(&mut data.range),
+            ),
+            (
+                address + offsets.range_modifier,
+                bytemuck::bytes_of_mut(&mut data.range_modifier),
+            ),
+        ]);
+        let result = data.is_valid().then_some(data);
+        cs2.vdata_cache.borrow_mut().insert(address, result);
+        result
     }
 
     pub fn grenade_state(&self, cs2: &CS2) -> GrenadeState {

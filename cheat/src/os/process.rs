@@ -112,6 +112,53 @@ impl Process {
         unsafe { process_vm_readv(self.pid, &local_iov, 1, &remote_iov, 1, 0) }
     }
 
+    pub fn read_batch(&self, entries: &mut [(usize, &mut [u8])]) -> isize {
+        if entries.is_empty() {
+            return 0;
+        }
+        let mut total: isize = 0;
+        let zero_iov = iovec {
+            iov_base: std::ptr::null_mut(),
+            iov_len: 0,
+        };
+        for chunk in entries.chunks_mut(64) {
+            let mut local_iovs = [zero_iov; 64];
+            let mut remote_iovs = [zero_iov; 64];
+            let mut count = 0usize;
+            for (addr, buf) in chunk.iter_mut() {
+                if *addr == 0 || buf.is_empty() {
+                    continue;
+                }
+                local_iovs[count] = iovec {
+                    iov_base: buf.as_mut_ptr() as *mut libc::c_void,
+                    iov_len: buf.len(),
+                };
+                remote_iovs[count] = iovec {
+                    iov_base: *addr as *mut libc::c_void,
+                    iov_len: buf.len(),
+                };
+                count += 1;
+            }
+            if count == 0 {
+                continue;
+            }
+            let res = unsafe {
+                process_vm_readv(
+                    self.pid,
+                    local_iovs.as_ptr(),
+                    count as libc::c_ulong,
+                    remote_iovs.as_ptr(),
+                    count as libc::c_ulong,
+                    0,
+                )
+            };
+            if res > 0 {
+                total += res;
+            }
+        }
+        total
+    }
+
     pub fn read_vec(&self, address: usize, length: usize) -> Vec<u8> {
         let mut buffer = vec![0u8; length];
 

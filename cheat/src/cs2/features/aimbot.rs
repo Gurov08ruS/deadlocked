@@ -21,7 +21,7 @@ impl Aimbot {
 }
 
 impl CS2 {
-    pub fn aimbot(&mut self, config: &Config, mouse: &mut Mouse) -> bool {
+    pub fn aimbot(&mut self, config: &Config, mouse: &mut Mouse, local_player: &Player) -> bool {
         let hotkey = config.aim.aimbot_hotkey;
         let config = self.aimbot_config(config);
 
@@ -42,10 +42,6 @@ impl CS2 {
         if !target.is_valid(self) {
             return false;
         }
-
-        let Some(local_player) = Player::local_player(self) else {
-            return false;
-        };
 
         let weapon_class = local_player.weapon_class(self);
         let disallowed_weapons = [

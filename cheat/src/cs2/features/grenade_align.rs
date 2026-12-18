@@ -15,7 +15,7 @@ pub struct GrenadeAlign {
 }
 
 impl CS2 {
-    pub fn grenade_align(&mut self, config: &Config, mouse: &mut Mouse) -> bool {
+    pub fn grenade_align(&mut self, config: &Config, mouse: &mut Mouse, local_player: &Player) -> bool {
         let align_config = &config.aim.grenade_align;
 
         if !align_config.enabled {
@@ -27,11 +27,6 @@ impl CS2 {
             self.grenade_align.is_aligning = false;
             return false;
         }
-
-        let Some(local_player) = Player::local_player(self) else {
-            self.grenade_align.is_aligning = false;
-            return false;
-        };
 
         if !local_player.is_valid(self) {
             self.grenade_align.is_aligning = false;

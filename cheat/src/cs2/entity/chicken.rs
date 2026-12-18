@@ -16,14 +16,9 @@ impl Chicken {
         Self { entity }
     }
 
-    pub fn info(&self, cs2: &CS2) -> ChickenInfo {
+    pub fn info(&self, cs2: &CS2, local_player: &Player) -> ChickenInfo {
         let entity = Player::entity(self.entity);
-
-        let visible = if let Some(local_player) = Player::local_player(cs2) {
-            entity.visible(cs2, &local_player)
-        } else {
-            false
-        };
+        let visible = entity.visible(cs2, local_player);
 
         ChickenInfo {
             position: entity.position(cs2),

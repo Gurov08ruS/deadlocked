@@ -33,6 +33,18 @@ pub enum Entity {
 }
 
 #[derive(Clone, Copy)]
+pub enum DesignerNameKind {
+    Inferno,
+    Smoke,
+    Molotov,
+    Flashbang,
+    HeGrenade,
+    Decoy,
+    Weapon,
+    Ignore,
+}
+
+#[derive(Clone, Copy)]
 pub enum CachedEntityKind {
     PlayerController,
     PlantedC4,
@@ -191,33 +203,52 @@ impl CS2 {
                         continue;
                     }
 
-                    let name = self.process.read_string(name_pointer);
-                    match name.as_str() {
-                        "inferno" => {
+                    let designer_kind = if let Some(&cached) =
+                        self.designer_name_cache.get(&name_pointer)
+                    {
+                        cached
+                    } else {
+                        let name = self.process.read_string(name_pointer);
+                        let kind = match name.as_str() {
+                            "inferno" => DesignerNameKind::Inferno,
+                            "smokegrenade_projectile" => DesignerNameKind::Smoke,
+                            "molotov_projectile" => DesignerNameKind::Molotov,
+                            "flashbang_projectile" => DesignerNameKind::Flashbang,
+                            "hegrenade_projectile" => DesignerNameKind::HeGrenade,
+                            "decoy_projectile" => DesignerNameKind::Decoy,
+                            _ if name.starts_with("weapon_") => DesignerNameKind::Weapon,
+                            _ => DesignerNameKind::Ignore,
+                        };
+                        self.designer_name_cache.insert(name_pointer, kind);
+                        kind
+                    };
+
+                    match designer_kind {
+                        DesignerNameKind::Inferno => {
                             self.entities
                                 .push(Entity::Inferno(Inferno::new(entity, handle)));
                         }
-                        "smokegrenade_projectile" => {
+                        DesignerNameKind::Smoke => {
                             self.entities
                                 .push(Entity::Smoke(Smoke::new(entity, handle)));
                         }
-                        "molotov_projectile" => {
+                        DesignerNameKind::Molotov => {
                             self.entities
                                 .push(Entity::Molotov(Molotov::new(entity, handle)));
                         }
-                        "flashbang_projectile" => {
+                        DesignerNameKind::Flashbang => {
                             self.entities
                                 .push(Entity::Flashbang(BaseEntity::new(entity), handle));
                         }
-                        "hegrenade_projectile" => {
+                        DesignerNameKind::HeGrenade => {
                             self.entities
                                 .push(Entity::HeGrenade(BaseEntity::new(entity), handle));
                         }
-                        "decoy_projectile" => {
+                        DesignerNameKind::Decoy => {
                             self.entities
                                 .push(Entity::Decoy(BaseEntity::new(entity), handle));
                         }
-                        _ if name.starts_with("weapon_") => {
+                        DesignerNameKind::Weapon => {
                             if self.entity_has_owner(entity) {
                                 continue;
                             }
@@ -229,7 +260,7 @@ impl CS2 {
                                 entity: BaseEntity::new(entity),
                             });
                         }
-                        _ => {}
+                        DesignerNameKind::Ignore => {}
                     }
                 }
             }

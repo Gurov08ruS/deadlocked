@@ -52,18 +52,25 @@ impl BaseEntity {
         if collision == 0 {
             return (Vec3::ZERO, Vec3::ZERO);
         }
-        (
-            cs2.process.read(collision + cs2.offsets.collision.mins),
-            cs2.process.read(collision + cs2.offsets.collision.maxs),
-        )
+        let mut mins = Vec3::ZERO;
+        let mut maxs = Vec3::ZERO;
+        cs2.process.read_batch(&mut [
+            (
+                collision + cs2.offsets.collision.mins,
+                bytemuck::bytes_of_mut(&mut mins),
+            ),
+            (
+                collision + cs2.offsets.collision.maxs,
+                bytemuck::bytes_of_mut(&mut maxs),
+            ),
+        ]);
+        (mins, maxs)
     }
 
-    pub fn collision_transform(&self, cs2: &CS2) -> Mat4 {
-        let node = self.game_scene_node(cs2);
+    pub fn collision_transform_with_node(&self, cs2: &CS2, node: usize, position: Vec3) -> Mat4 {
         if node == 0 {
             return Mat4::IDENTITY;
         }
-        let position: Vec3 = self.position(cs2);
         let values: [f32; 4] = cs2
             .process
             .read(node + cs2.offsets.game_scene_node.node_to_world + 0x10);
@@ -74,6 +81,18 @@ impl BaseEntity {
             Quat::IDENTITY
         };
         Mat4::from_scale_rotation_translation(Vec3::ONE, rotation, position)
+    }
+
+    #[allow(dead_code)]
+    pub fn collision_transform(&self, cs2: &CS2) -> Mat4 {
+        let node = self.game_scene_node(cs2);
+        if node == 0 {
+            return Mat4::IDENTITY;
+        }
+        let position: Vec3 = cs2
+            .process
+            .read(node + cs2.offsets.game_scene_node.origin);
+        self.collision_transform_with_node(cs2, node, position)
     }
 
     #[allow(dead_code)]

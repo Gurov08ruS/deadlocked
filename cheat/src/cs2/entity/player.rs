@@ -29,6 +29,10 @@ pub struct Player {
 }
 
 impl Player {
+    pub fn controller(&self) -> usize {
+        self.controller
+    }
+
     pub fn entity(entity: usize) -> Self {
         Self {
             controller: 0,
@@ -350,6 +354,31 @@ impl Player {
         weapon_from_handle(weapon_handle, cs2).unwrap_or_default()
     }
 
+    pub fn active_weapon_info(&self, cs2: &CS2) -> (Weapon, i32, i32) {
+        let Some(weapon_addr) = self.weapon_address(cs2) else {
+            return (Weapon::None, 0, 0);
+        };
+        let mut weapon_index: u16 = 0;
+        let mut clip: i32 = 0;
+        let mut reserve: i32 = 0;
+        let item_idx_addr = weapon_addr
+            + cs2.offsets.weapon.attribute_manager
+            + cs2.offsets.weapon.item
+            + cs2.offsets.econ_item_view.item_definition_index;
+        cs2.process.read_batch(&mut [
+            (item_idx_addr, bytemuck::bytes_of_mut(&mut weapon_index)),
+            (
+                weapon_addr + cs2.offsets.weapon.clip_primary,
+                bytemuck::bytes_of_mut(&mut clip),
+            ),
+            (
+                weapon_addr + cs2.offsets.weapon.reserve_ammo,
+                bytemuck::bytes_of_mut(&mut reserve),
+            ),
+        ]);
+        (Weapon::from_index(weapon_index), clip, reserve)
+    }
+
     pub fn all_weapons(&self, cs2: &CS2) -> Vec<Weapon> {
         let mut weapons = vec![];
         let weapon_services: usize = cs2
@@ -390,6 +419,7 @@ impl Player {
         cs2.process.read(weapon + cs2.offsets.weapon.clip_primary)
     }
 
+    #[allow(dead_code)]
     pub fn reserve_ammo(&self, cs2: &CS2) -> i32 {
         let Some(weapon) = self.weapon_address(cs2) else {
             return 0;
@@ -442,12 +472,15 @@ impl Player {
     pub fn skeleton_and_bones_with_visibility(
         &self,
         cs2: &CS2,
+        gs_node: usize,
         eye_position: Vec3,
         full_skeleton: bool,
     ) -> (HashMap<Bones, Vec3>, Vec<BoneTransform>, bool) {
         // read the skeleton once for esp and models
         let mut bones = HashMap::with_capacity(Bones::iter().len());
-        let gs_node = self.game_scene_node(cs2);
+        if gs_node == 0 {
+            return (bones, Vec::new(), false);
+        }
         let bone_data: usize = cs2.process.read(
             gs_node
                 + cs2.offsets.game_scene_node.model_state
@@ -706,14 +739,13 @@ impl Player {
         (flags & 1) == 0
     }
 
-    pub fn is_making_sound(&self, cs2: &CS2) -> Option<SoundType> {
+    pub fn is_making_sound(&self, cs2: &CS2, current_weapon: &Weapon) -> Option<SoundType> {
         if self.shots_fired(cs2) > 0 {
             return Some(SoundType::Gunshot);
         }
 
         let velocity = self.velocity(cs2);
         let speed = vec2(velocity.x, velocity.y).length();
-        let current_weapon = self.weapon(cs2);
 
         let is_jumping = velocity.z > 100.0 && self.is_in_air(cs2);
         // knife walking speed is 250 units/s

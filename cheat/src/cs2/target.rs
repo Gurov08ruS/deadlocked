@@ -1,9 +1,12 @@
 use glam::Vec2;
 
 use crate::{
-    config::{Config, aim::TargetingMode},
+    config::{
+        Config,
+        aim::{KeyMode, TargetingMode},
+    },
     cs2::{CS2, entity::player::Player},
-    math::angles_to_fov,
+    math::{angles_from_vector, angles_to_fov, vec2_clamp},
 };
 
 #[derive(Default)]
@@ -27,11 +30,21 @@ impl Target {
 }
 
 impl CS2 {
-    pub fn find_target(&mut self, config: &Config) {
-        let Some(local_player) = Player::local_player(self) else {
+    pub fn find_target(&mut self, config: &Config, local_player: &Player) {
+        let hotkey = config.aim.aimbot_hotkey;
+        let aimbot_config = self.aimbot_config(config);
+        if !aimbot_config.enabled {
             self.target.reset();
             return;
+        }
+        let hotkey_active = match aimbot_config.mode {
+            KeyMode::Hold => self.input.is_key_pressed(hotkey),
+            KeyMode::Toggle => self.aim.active || self.input.key_just_pressed(hotkey),
         };
+        if !hotkey_active {
+            self.target.reset();
+            return;
+        }
 
         let team = local_player.team(self);
         if !team.is_playing() {
@@ -51,7 +64,6 @@ impl CS2 {
         };
         self.target.previous_aim_punch = aim_punch;
 
-        let aimbot_config = self.aimbot_config(config);
         if aimbot_config.bones.is_empty() || self.players.is_empty() {
             self.target.reset();
             self.target.previous_aim_punch = aim_punch;
@@ -63,6 +75,11 @@ impl CS2 {
         let ffa = self.is_ffa();
         let penetration_check = aimbot_config.penetration_check;
         let minimum_penetration_damage = aimbot_config.minimum_penetration_damage as f32;
+        let vdata = if penetration_check {
+            local_player.weapon_entity(self).and_then(|w| w.vdata(self))
+        } else {
+            None
+        };
         let mut best: Option<(Player, Vec2, f32, u64, f32, f32)> = None;
 
         for player in &self.players {
@@ -73,18 +90,28 @@ impl CS2 {
             }
 
             let velocity = player.velocity(self);
+            let spotted = if self.bvh.is_none() {
+                (player.spotted_mask(self) & (1 << self.target.local_pawn_index)) != 0
+            } else {
+                false
+            };
+
             for bone in &aimbot_config.bones {
                 let bone_position = player.bone_position(self, bone.u64())
                     + velocity * aimbot_config.prediction_time.clamp(0.0, 0.25);
 
                 let bone_visible = !aimbot_config.visibility_check
-                    || player.bone_visible(self, &local_player, bone.u64());
+                    || self
+                        .bvh
+                        .as_ref()
+                        .map(|bvh| bvh.has_line_of_sight(eye_position, bone_position))
+                        .unwrap_or(spotted);
 
                 let penetrable = if !bone_visible && penetration_check {
                     self.bvh
                         .as_ref()
-                        .and_then(|bvh| {
-                            let vdata = local_player.weapon_entity(self)?.vdata(self)?;
+                        .zip(vdata)
+                        .and_then(|(bvh, vdata)| {
                             bvh.estimate_penetration_damage(
                                 eye_position,
                                 bone_position,
@@ -104,7 +131,9 @@ impl CS2 {
                 }
 
                 let distance = eye_position.distance(bone_position);
-                let angle = self.angle_to_target(&local_player, &bone_position, &aim_punch);
+                let forward = (bone_position - eye_position).normalize();
+                let mut angle = angles_from_vector(&forward) - aim_punch;
+                vec2_clamp(&mut angle);
                 let fov = angles_to_fov(&view_angles, &angle);
                 let fov_limit = aimbot_config.fov
                     * if aimbot_config.distance_adjusted_fov {

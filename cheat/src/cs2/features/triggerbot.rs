@@ -26,7 +26,7 @@ pub struct Triggerbot {
 }
 
 impl CS2 {
-    pub fn triggerbot(&mut self, config: &Config, mouse: &mut Mouse) {
+    pub fn triggerbot(&mut self, config: &Config, mouse: &mut Mouse, local_player: &Player) {
         let hotkey = config.aim.triggerbot_hotkey;
         let (enabled, mode, settings) = {
             let settings = self.triggerbot_config(config);
@@ -40,10 +40,6 @@ impl CS2 {
             return;
         }
 
-        let Some(local_player) = Player::local_player(self) else {
-            self.cancel_triggerbot(mouse);
-            return;
-        };
         if !local_player.is_valid(self)
             || settings.flash_check && local_player.is_flashed(self)
             || settings.scope_check
@@ -58,11 +54,11 @@ impl CS2 {
         }
 
         let target = if settings.penetration_check {
-            self.penetrable_target(&local_player, &settings)
+            self.penetrable_target(local_player, &settings)
         } else {
             local_player
                 .crosshair_entity(self)
-                .filter(|&target| self.target_is_enemy(&local_player, target))
+                .filter(|&target| self.target_is_enemy(local_player, target))
         };
         let Some(target) = target else {
             self.cancel_triggerbot(mouse);
@@ -71,7 +67,7 @@ impl CS2 {
 
         if settings.head_only
             && !settings.penetration_check
-            && !self.crosshair_on_head(&local_player, &target)
+            && !self.crosshair_on_head(local_player, &target)
         {
             self.cancel_triggerbot(mouse);
             return;
@@ -121,7 +117,7 @@ impl CS2 {
         }
     }
 
-    fn cancel_triggerbot(&mut self, mouse: &mut Mouse) {
+    pub fn cancel_triggerbot(&mut self, mouse: &mut Mouse) {
         if self.trigger.mouse_down {
             mouse.left_release();
         }

@@ -80,16 +80,12 @@ impl Recoil {
 }
 
 impl CS2 {
-    pub fn rcs(&mut self, config: &Config, mouse: &mut Mouse) {
+    pub fn rcs(&mut self, config: &Config, mouse: &mut Mouse, local_player: &Player) {
         let config = self.rcs_config(config);
 
         if !config.enabled {
             return;
         }
-
-        let Some(local_player) = Player::local_player(self) else {
-            return;
-        };
 
         let weapon_class = local_player.weapon_class(self);
         let disallowed_weapons = [
