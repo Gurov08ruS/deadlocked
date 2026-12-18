@@ -77,7 +77,7 @@ impl AppState {
             if trail.color == Color32::TRANSPARENT || trail.trail.len() < 2 {
                 continue;
             }
-            let stroke = Stroke::new(self.config.hud.line_width, trail.color);
+            let stroke = Stroke::new(self.config.hud.grenade_trails.line_width, trail.color);
             for window in trail.trail.windows(2) {
                 if let [v1, v2] = window
                     && let Some(segment) = project_line_segment(v1, v2, data)
@@ -110,7 +110,7 @@ impl AppState {
             _ => return,
         };
 
-        let stroke = Stroke::new(self.config.hud.line_width, color);
+        let stroke = Stroke::new(self.config.hud.grenade_trails.line_width, color);
         for window in prediction.points.windows(2) {
             if let [v1, v2] = window
                 && let Some(segment) = project_line_segment(v1, v2, data)
@@ -260,7 +260,7 @@ impl AppState {
             DrawMode::PlayerColor => self.config.player.skeleton_color,
         };
 
-        let stroke = Stroke::new(self.config.hud.line_width, color);
+        let stroke = Stroke::new(self.config.hud.grenade_trails.line_width, color);
         for (bone_a, bone_b) in &ChickenBones::CONNECTIONS {
             let (Some(a_screen), Some(b_screen)) =
                 (screen_bones.get(bone_a), screen_bones.get(bone_b))

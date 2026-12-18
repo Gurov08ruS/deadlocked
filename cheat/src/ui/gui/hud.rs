@@ -87,6 +87,17 @@ impl AppState {
                     self.send_config_game();
                 }
 
+                if drag(
+                    ui,
+                    "Line Width",
+                    DragValue::new(&mut self.config.hud.grenade_trails.line_width)
+                        .range(0.1..=5.0)
+                        .speed(0.02)
+                        .max_decimals(2),
+                ) {
+                    self.send_config_game();
+                }
+
                 if color_picker(
                     ui,
                     "Smoke Trail Color",
